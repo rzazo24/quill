@@ -683,17 +683,19 @@ function aiArea(p: PrefsProps, v: View): HTMLElement {
     h('div', { class: 'seg ai-to', role: 'group', 'aria-label': t(v.lang, 'aiTo') }, h('span', { class: 'meta' }, t(v.lang, 'aiTo'), ' '), ...(['es', 'en'] as const).map((l) => h('button', { type: 'button', 'aria-pressed': String(a.to === l), onClick: () => p.onAiTo?.(l) }, l === 'es' ? 'Español' : 'English'))),
     said,
     h('p', { class: 'buttons' }, h('button', { type: 'button', onClick: () => p.onAiTest?.() }, t(v.lang, 'aiTest')), ' ', h('button', { type: 'button', class: 'danger', onClick: () => p.onAiRemove?.() }, t(v.lang, 'aiRemove'))),
+    a.saved.host === 'openrouter.ai' ? h('p', { class: 'warning ai-router', role: 'note' }, t(v.lang, 'aiRouter')) : null,
     h('p', { class: 'meta' }, t(v.lang, 'aiPrivacy')))
-  const base = h('input', { type: 'url', class: 'ai-base', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', placeholder: 'https://api.deepseek.com', 'aria-label': t(v.lang, 'aiBase') }) as HTMLInputElement
+  const router = h('p', { class: 'warning ai-router', role: 'note', hidden: true }, t(v.lang, 'aiRouter')) as HTMLParagraphElement
+  const base = h('input', { type: 'url', class: 'ai-base', onInput: () => { router.hidden = !/openrouter\.ai/i.test(base.value) }, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', placeholder: 'https://api.deepseek.com', 'aria-label': t(v.lang, 'aiBase') }) as HTMLInputElement
   const model = h('input', { type: 'text', class: 'ai-model', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', placeholder: 'deepseek-chat', 'aria-label': t(v.lang, 'aiModel') }) as HTMLInputElement
   const key = h('input', { type: 'password', class: 'ai-key', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', placeholder: t(v.lang, 'aiKey'), 'aria-label': t(v.lang, 'aiKey') }) as HTMLInputElement
-  const pick = h('select', { class: 'ai-preset', 'aria-label': t(v.lang, 'aiProvider'), onChange: (e: Event) => { const pr = a.presets.find((x) => x.id === (e.target as HTMLSelectElement).value); if (pr) { base.value = pr.base; model.value = pr.model } } },
+  const pick = h('select', { class: 'ai-preset', 'aria-label': t(v.lang, 'aiProvider'), onChange: (e: Event) => { const pr = a.presets.find((x) => x.id === (e.target as HTMLSelectElement).value); if (pr) { base.value = pr.base; model.value = pr.model } router.hidden = !/openrouter\.ai/i.test(base.value) } },
     h('option', { value: '' }, t(v.lang, 'aiPick')), ...a.presets.map((pr) => h('option', { value: pr.id }, pr.name))) as HTMLSelectElement
   return h('div', { class: 'ai' }, h('h3', {}, t(v.lang, 'aiTitle')),
     h('p', { class: 'meta' }, t(v.lang, 'aiHelp')),
     h('p', { class: 'warning', role: 'note' }, t(v.lang, 'aiPrivacy')),
     h('form', { class: 'ai-form', onSubmit: (e: Event) => { e.preventDefault(); p.onAiSave?.({ base: base.value, model: model.value, key: key.value }) } },
-      h('label', {}, h('span', {}, t(v.lang, 'aiProvider')), pick), h('label', {}, h('span', {}, t(v.lang, 'aiBase')), base), h('label', {}, h('span', {}, t(v.lang, 'aiModel')), model), h('label', {}, h('span', {}, t(v.lang, 'aiKey')), key),
+      h('label', {}, h('span', {}, t(v.lang, 'aiProvider')), pick), router, h('label', {}, h('span', {}, t(v.lang, 'aiBase')), base), h('label', {}, h('span', {}, t(v.lang, 'aiModel')), model), h('label', {}, h('span', {}, t(v.lang, 'aiKey')), key),
       h('button', { type: 'submit' }, t(v.lang, 'aiSave'))),
     a.error ? h('p', { class: 'error', role: 'alert' }, a.error) : null)
 }

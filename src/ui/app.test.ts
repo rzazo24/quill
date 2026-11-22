@@ -251,6 +251,17 @@ describe('notifications inside the app', () => {
   })
 })
 
+describe('translation settings: OpenRouter', () => {
+  it('picking OpenRouter (or typing its address) says that it passes the text on to other companies; DeepSeek does not', async () => {
+    const a = boot({ stored: { me } }); await a.go('#/settings'); await tick(80)
+    const ai = a.root.querySelector('.ai') as HTMLElement, pick = ai.querySelector('select.ai-preset') as HTMLSelectElement, note = () => ai.querySelector('.ai-router') as HTMLElement
+    expect(note().hidden).toBe(true)
+    pick.value = 'openrouter'; pick.dispatchEvent(new Event('change')); expect(note().hidden).toBe(false); expect(note().textContent).toContain('passes the text on')
+    pick.value = 'deepseek'; pick.dispatchEvent(new Event('change')); expect(note().hidden).toBe(true)
+    const base = ai.querySelector('input.ai-base') as HTMLInputElement; base.value = 'https://openrouter.ai/api/v1'; base.dispatchEvent(new Event('input')); expect(note().hidden).toBe(false)
+  })
+})
+
 describe('settings: text size and relays', () => {
   const start = (o: Parameters<typeof boot>[0] = {}) => boot({ ...o, stored: { me, ...(o.stored ?? {}) } })
   const prefs = (a: ReturnType<typeof boot>) => a.root.querySelector('.prefs') as HTMLElement
