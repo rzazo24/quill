@@ -141,7 +141,13 @@ function renderConnect(s: SignUiState, hd: SignUiHandlers, v: View): HTMLElement
 const FLOATING = ['fab', 'popup', 'sheet', 'toast']
 
 /** Writing happens on top of the page, not in the middle of it: a panel at the top of the screen over a dimmed background, so the keyboard never covers it and the feed keeps its place. */
-const sheet = (inner: HTMLElement): HTMLElement => h('div', { class: 'sheet' }, inner)
+const sheet = (inner: HTMLElement): HTMLElement => {
+  const el = h('div', { class: 'sheet' }, inner)
+  // the header grows with the text size and the installed app's status bar, so a fixed offset could slip the panel under it: start just below it
+  const bottom = document.querySelector('.top')?.getBoundingClientRect().bottom ?? 0
+  if (bottom > 0) el.style.paddingTop = `${Math.round(bottom) + 10}px`
+  return el
+}
 
 /** Add a photo: a file picker that looks like the other buttons (the input stays inside, reachable by keyboard); while one uploads, a quiet status. */
 function photoButton(s: SignUiState, hd: SignUiHandlers, v: View): HTMLElement | null {
