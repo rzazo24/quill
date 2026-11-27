@@ -507,10 +507,10 @@ html.edge-gap .tabbar .tab { padding-top: 0 }
    a page shorter than the screen (innerHeight: main.ts marks it edge-gap) and no bottom inset, although the page does reach the screen's edge: so the
    shell is NOT stretched (that pushed the bar off the screen), and the bar keeps the home indicator's usual room itself (34px). */
 html.edge-gap { --bar-inset: 34px; --tab-safe: 17px; --tab-lift: 6px }
-/* there the capsule sits as low as the system's own apps put theirs (WhatsApp's, for one), just clear of the home indicator, instead of 27px up;
+/* there the capsule sits level with the system's own apps' bars (WhatsApp's, measured side by side: about 21px up; 27px was a little high, 10px too low);
    --tab-h shrinks by the same amount so the buttons and the end of the list follow it down */
-html.edge-gap .tabbar { bottom: 10px }
-html.edge-gap { --tab-h: calc(var(--pill-h) + 18px) }
+html.edge-gap .tabbar { bottom: 21px }
+html.edge-gap { --tab-h: calc(var(--pill-h) + 24px) }
 
 /* the search and write buttons: a little smaller, and a little closer to the floating bar */
 .fab, .fab-search { width: 53px; height: 53px; min-height: 53px; bottom: calc(var(--tab-h) + var(--tab-safe) + 1px) }
