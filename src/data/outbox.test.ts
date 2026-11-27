@@ -2,7 +2,7 @@ import type { Event, Filter } from 'nostr-tools'
 import { describe, expect, it } from 'vitest'
 import { ev, pk } from '../core/testutil.js'
 import { answers, type Fetcher, type QueryOptions } from '../net/fetcher.js'
-import { fromOutbox, planOutbox, writeRelays } from './outbox.js'
+import { fromOutbox, planInbox, planOutbox, writeRelays } from './outbox.js'
 import { loadFollowing } from './feed.js'
 import { DEFAULT_SETTINGS } from '../core/verdict.js'
 import { buildGraph } from './graph.js'
@@ -76,5 +76,13 @@ describe('remembered answers', () => {
     clock = 31_000; answer = [relayList(b, [])]; expect(await m.query({ kinds: [1] })).toHaveLength(1)
     clock = 999_000; await m.query({ kinds: [1] })
     expect(n).toBe(2)
+  })
+})
+
+describe('where to send what you address to someone (inbox)', () => {
+  it('up to two read relays per person, skipping people who already read on one of yours, at most the cap in all', () => {
+    const lists = new Map([['a', ['wss://a1/', 'wss://a2/', 'wss://a3/']], ['b', ['wss://mine/', 'wss://b1/']], ['c', ['wss://a1/', 'wss://c1/']], ['d', []]])
+    expect(planInbox(lists, ['a', 'b', 'c', 'd', 'e'], ['wss://mine/'])).toEqual(['wss://a1/', 'wss://a2/', 'wss://c1/'])
+    expect(planInbox(lists, ['a', 'c'], [], { max: 2 })).toEqual(['wss://a1/', 'wss://a2/'])
   })
 })

@@ -247,6 +247,24 @@ describe('tapping again while Clave has not answered', () => {
   })
 })
 
+describe('sending where people read (inbox)', () => {
+  const friendList = (r: string[][]) => ev(friend, '', { kind: 10002, tags: r })
+  const react = async (a: ReturnType<typeof boot>) => { ;(a.root.querySelector('button[aria-label="React ❤️"]') as HTMLElement).click(); await tick(300) }
+  it('a reaction to a friend also goes to the relays where the friend reads, not to the ones where they only write', async () => {
+    const sg = fakeSigner(); const a = boot({ signer: sg, events: [...world, friendList([['r', 'wss://friend-in.example'], ['r', 'wss://friend-out.example', 'write'], ['r', 'wss://friend-read.example', 'read']])] }); await tick(100); await connectClave(a, sg)
+    await react(a)
+    expect(a.pub.sent).toHaveLength(2); expect(a.pub.sent[0]!.only).toBeUndefined()
+    expect(a.pub.sent[1]!.event.id).toBe(a.pub.sent[0]!.event.id) // the same signed event, nothing signed again
+    expect(a.pub.sent[1]!.only!.map((u) => u.replace(/\/$/, ''))).toEqual(['wss://friend-in.example', 'wss://friend-read.example'])
+  })
+  it('nothing extra when the friend already reads on one of your relays, or when the setting is off', async () => {
+    const sg = fakeSigner(); const a = boot({ signer: sg, events: [...world, friendList([['r', 'wss://r1.example'], ['r', 'wss://friend-read.example', 'read']])] }); await tick(100); await connectClave(a, sg)
+    await react(a); expect(a.pub.sent).toHaveLength(1)
+    const sg2 = fakeSigner(); const b = boot({ signer: sg2, stored: { me, inbox: '0' }, events: [...world, friendList([['r', 'wss://friend-read.example', 'read']])] }); await tick(100); await connectClave(b, sg2)
+    await react(b); expect(b.pub.sent).toHaveLength(1)
+  })
+})
+
 describe('writing a reply', () => {
   async function toReview(sg = fakeSigner(), text = 'Thanks! #nostr nostr:' + 'npub1' + 'x'.repeat(5)) {
     const a = boot({ signer: sg }); await tick(100); await connectClave(a, sg)

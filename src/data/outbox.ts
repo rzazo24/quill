@@ -26,6 +26,35 @@ export function readRelays(e: Event): string[] {
 
 export const MAX_INBOX_RELAYS = 3 // a thread looks for replies on at most this many of its author's relays besides the reader's
 
+/** Sending: what the reader publishes to someone (a reply, a mention, a reaction) also goes to where that person reads, at most this many relays in all. */
+export const MAX_SEND_INBOX = 8
+const HEX64 = /^[0-9a-f]{64}$/
+
+/**
+ * Where to send an event besides the reader's own relays: for each person it is addressed to, up to `perPerson` of the relays they read on
+ * (skipping those who already read on one of the reader's), at most `max` relays in all, people taken in the order of the event's tags. Pure.
+ */
+export function planInbox(lists: Map<string, string[]>, recipients: string[], mine: string[], { perPerson = 2, max = MAX_SEND_INBOX } = {}): string[] {
+  const own = new Set(mine.map((u) => normalizeRelay(u) ?? u))
+  const out: string[] = []
+  for (const pk of recipients) {
+    const relays = lists.get(pk) ?? []
+    if (!relays.length || relays.some((u) => own.has(u))) continue // already reachable on the reader's relays, or no list to go by
+    for (const u of relays.filter((u) => !out.includes(u)).slice(0, perPerson)) { if (out.length >= max) return out; out.push(u) }
+  }
+  return out
+}
+
+/** The extra relays for an event the reader just signed: where the people it names in `p` tags read. A slow or failing lookup gives none. */
+export async function inboxRelaysFor(f: Fetcher, event: Pick<Event, 'tags'>, me: string, mine: string[]): Promise<string[]> {
+  const recipients = [...new Set(event.tags.filter((t) => t[0] === 'p' && HEX64.test(t[1] ?? '') && t[1] !== me).map((t) => t[1]!))].slice(0, 10)
+  if (!recipients.length) return []
+  const events = await queryAuthors(f, { kinds: [RELAY_LIST_KIND] }, recipients, 20, { quick: true, grace: 300 })
+  const lists = new Map<string, string[]>()
+  for (const [pk, e] of newestPerAuthor(events.filter((e) => e.kind === RELAY_LIST_KIND && recipients.includes(e.pubkey)))) lists.set(pk, readRelays(e))
+  return planInbox(lists, recipients, mine)
+}
+
 /** Replies to a note sent where its author reads, on the ones of those relays that are not the reader's. A relay that fails or is slow adds nothing. */
 export async function repliesFromInbox(f: Fetcher, rootId: string, author: string, mine: string[]): Promise<Event[]> {
   const own = new Set(mine.map((u) => normalizeRelay(u) ?? u))
