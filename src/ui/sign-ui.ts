@@ -20,6 +20,8 @@ import { normReaction, type Mine } from '../data/engaged.js'
 export const REACTIONS = ['+', '❤️', '🤙', '😂', '🙏', '🔥', '😮', '😢', '🎉', '💯']
 /** Added behind the others while the Halloween theme is on. */
 export const HALLOWEEN_REACTIONS = ['🎃', '👻', '🦇', '💀', '🕷️']
+/** And these while the Christmas theme is on. */
+export const CHRISTMAS_REACTIONS = ['🎄', '🎅', '⛄', '🎁', '❄️']
 
 export interface Composer { mode: 'note' | 'reply' | 'quote'; target?: NostrEvent; text: string; /** the text came back from a saved draft */ restored?: boolean; /** photos uploaded for this note (their addresses are in the text) */ photos?: Photo[]; /** a photo is being prepared or uploaded */ uploading?: boolean }
 export interface Review { template: Template; target?: NostrEvent; mentions: number; quote?: boolean }
@@ -320,7 +322,7 @@ function moreReactions(chips: HTMLElement[], v: View): HTMLElement {
 }
 
 export function reactionBar(target: NostrEvent, onReact: (emoji: string) => void, onReply: () => void, v: View, mine: Mine = { reactions: new Set(), replied: false, reposted: false }, onShare?: () => void, onZap?: () => void, zapped = false): HTMLElement {
-  const base = v.halloween ? [...REACTIONS, ...HALLOWEEN_REACTIONS] : REACTIONS
+  const base = v.halloween ? [...REACTIONS, ...HALLOWEEN_REACTIONS] : v.christmas ? [...REACTIONS, ...CHRISTMAS_REACTIONS] : REACTIONS
   const offered = base.map((e) => normReaction(e))
   const extra = [...mine.reactions].filter((c) => !offered.includes(c)) // given from elsewhere, e.g. 🔥: shown too, so the bar tells the truth
   const chip = (content: string, label: string) => {

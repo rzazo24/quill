@@ -57,10 +57,10 @@ export function icon(name: IconName, size = 16): SVGElement {
 }
 
 /** The quill, as in the favicon (`public/favicon.svg`), drawn as page elements: nothing is loaded, so the "no images" rule and the page's img-src stay true. */
-export function logo(size = 24, halloween = false): SVGElement {
+export function logo(size = 24, festive: 'halloween' | 'christmas' | null = null): SVGElement {
   const svg = document.createElementNS(NS, 'svg')
   for (const [k, v] of Object.entries({ viewBox: '0 0 64 64', width: String(size), height: String(size), class: 'logo', 'aria-hidden': 'true', focusable: 'false' })) svg.setAttribute(k, v)
-  const colour = halloween ? '#ff8a1f' : '#2dd4bf' // a fallback: the page's stylesheet gives it the buttons' colour of the theme in use (inline styles are not allowed by the CSP)
+  const colour = festive === 'halloween' ? '#ff8a1f' : festive === 'christmas' ? '#e5484d' : '#2dd4bf' // a fallback: the page's stylesheet gives it the buttons' colour of the theme in use (inline styles are not allowed by the CSP)
   // a quill: a symmetric vane with a notch on each side, a dark gap along the middle only (the tip and the base stay whole), the shaft down to the nib
   const g = document.createElementNS(NS, 'g'); g.setAttribute('transform', 'rotate(40 32 32)'); svg.append(g)
   const add = (attrs: Record<string, string>) => { const e = document.createElementNS(NS, 'path'); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); g.append(e) }
@@ -89,5 +89,26 @@ export function cobweb(): SVGElement {
   const svg = document.createElementNS(NS, 'svg')
   for (const [k, v] of Object.entries({ viewBox: '0 0 64 64', fill: 'none', stroke: 'currentColor', 'stroke-width': '1', 'stroke-linecap': 'round', 'aria-hidden': 'true', focusable: 'false' })) svg.setAttribute(k, v)
   for (const d of ['M0 0L60 60', 'M0 0L64 28', 'M0 0L28 64', 'M0 0L64 8', 'M0 0L8 64', 'M0 12Q12 12 12 0', 'M0 26Q24 26 26 0', 'M0 42Q36 40 42 0', 'M0 58Q48 54 58 0']) { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); svg.append(p) }
+  return svg
+}
+
+/** A small Christmas tree for the Christmas theme, with a gold star: plain shapes, nothing loaded. */
+export function tree(size = 20): SVGElement {
+  const svg = document.createElementNS(NS, 'svg')
+  for (const [k, v] of Object.entries({ viewBox: '0 0 64 64', width: String(size), height: String(size), class: 'xmas-tree', 'aria-hidden': 'true', focusable: 'false' })) svg.setAttribute(k, v)
+  const part = (tag: string, attrs: Record<string, string>) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); svg.append(e) }
+  part('rect', { x: '28', y: '52', width: '8', height: '9', fill: '#8a5a2b' })
+  part('path', { d: 'M32 12L46 32L40 32L52 52L12 52L24 32L18 32Z', fill: '#2f9e5b', stroke: '#1d6b3c', 'stroke-width': '2', 'stroke-linejoin': 'round' })
+  for (const [cx, cy, c] of [[26, 28, '#e5484d'], [38, 36, '#f5c542'], [24, 46, '#f5c542'], [40, 48, '#e5484d'], [32, 42, '#7cc4ff']] as const) part('circle', { cx: String(cx), cy: String(cy), r: '2.6', fill: c })
+  part('path', { d: 'M32 2L34.4 8.2L41 8.4L35.8 12.4L37.6 18.8L32 15L26.4 18.8L28.2 12.4L23 8.4L29.6 8.2Z', fill: '#f5c542' })
+  return svg
+}
+
+/** A few snowflakes for the corner of the header (Christmas theme): thin lines in the colour of the text around it. */
+export function snowflakes(): SVGElement {
+  const svg = document.createElementNS(NS, 'svg')
+  for (const [k, v] of Object.entries({ viewBox: '0 0 64 64', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.2', 'stroke-linecap': 'round', 'aria-hidden': 'true', focusable: 'false' })) svg.setAttribute(k, v)
+  const flake = (x: number, y: number, r: number) => { for (const a of [0, 60, 120]) { const rad = (a * Math.PI) / 180, dx = Math.cos(rad) * r, dy = Math.sin(rad) * r; const p = document.createElementNS(NS, 'path'); p.setAttribute('d', `M${(x - dx).toFixed(1)} ${(y - dy).toFixed(1)}L${(x + dx).toFixed(1)} ${(y + dy).toFixed(1)}`); svg.append(p) } }
+  flake(12, 12, 9); flake(36, 9, 5); flake(14, 38, 5); flake(32, 28, 3.5)
   return svg
 }

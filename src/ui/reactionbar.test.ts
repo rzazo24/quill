@@ -29,4 +29,9 @@ describe('reactions in the bar', () => {
     expect(folded(themed)).toEqual(['😂', '🙏', '🔥', '😮', '😢', '🎉', '💯', '🎃', '👻', '🦇', '💀', '🕷️'])
     expect(folded(bar())).not.toContain('🎃')
   })
+  it('with the Christmas theme its five reactions wait behind the + the same way', () => {
+    const themed = reactionBar(ev(pk('a'), 'hi'), () => {}, () => {}, { ...v, christmas: true }, mine())
+    expect(folded(themed)).toEqual(['😂', '🙏', '🔥', '😮', '😢', '🎉', '💯', '🎄', '🎅', '⛄', '🎁', '❄️'])
+    expect(folded(bar())).not.toContain('🎄')
+  })
 })

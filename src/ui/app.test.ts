@@ -21,8 +21,8 @@ const pickFilter = (a: { root: HTMLElement }, label: string) => ([...a.root.quer
 function boot(opts: { silent?: { on: boolean }; events?: Event[]; delayMs?: number; stored?: Record<string, string>; languages?: string[]; env?: { ios: boolean; standalone: boolean }; clock?: { now: number }; newer?: { value: boolean }; reachable?: (url: string) => boolean; goBack?: () => void; wide?: { value: boolean }; copy?: (text: string) => void; searchable?: Event[]; onlyWhenAll?: (e: Event) => boolean; slowFor?: (f: Filter) => number; failFor?: (f: Filter) => boolean; light?: { value: boolean }; elsewhere?: { relay: string; events: Event[]; delayMs: number }; avatarProxy?: string; pick?: unknown; saveFile?: (name: string, text: string) => void; aiFetch?: typeof fetch } = {}) {
   const root = document.createElement('div'); document.body.append(root); roots.push(root)
   const location = { hash: '' }, listeners: (() => void)[] = []
-  // the tests do not depend on today's date: without a clock of their own, the Halloween season (late October) is not let in by itself
-  const mem = new Map(Object.entries({ ...(opts.clock || opts.stored?.theme ? {} : { theme: 'default' }), ...(opts.stored ?? {}) })), visible: ((awayMs: number) => void)[] = [], reconnects = { n: 0 }, ticks: (() => void)[] = [], polls: (() => void)[] = [], wideChanged: (() => void)[] = [], schemeChanged: (() => void)[] = [], reloads = { n: 0 }, asked = { n: 0 }, setRelays: string[][] = [], base = relays(opts.events ?? world, opts.delayMs, opts.slowFor, opts.onlyWhenAll), calls = { n: 0 }, filters: Filter[] = []
+  // the tests do not depend on today's date: without a clock of their own, the Halloween season (late October) and the Christmas one are not let in by themselves (a test that wants Christmas stores xmas: '', so the season decides)
+  const mem = new Map(Object.entries({ ...(opts.clock || opts.stored?.theme ? {} : { theme: 'default' }), ...(opts.stored && 'xmas' in opts.stored ? {} : { xmas: 'default' }), ...(opts.stored ?? {}) })), visible: ((awayMs: number) => void)[] = [], reconnects = { n: 0 }, ticks: (() => void)[] = [], polls: (() => void)[] = [], wideChanged: (() => void)[] = [], schemeChanged: (() => void)[] = [], reloads = { n: 0 }, asked = { n: 0 }, setRelays: string[][] = [], base = relays(opts.events ?? world, opts.delayMs, opts.slowFor, opts.onlyWhenAll), calls = { n: 0 }, filters: Filter[] = []
   startApp(root, {
     ...(opts.avatarProxy ? { avatarProxy: opts.avatarProxy } : {}),
     ...(opts.pick !== undefined ? { pickSource: async () => opts.pick } : {}),
@@ -60,7 +60,7 @@ describe('the app', () => {
       input.value = bad; form.dispatchEvent(new Event('submit', { cancelable: true })); await tick(5)
       expect(a.root.querySelector('.error')).not.toBeNull()
     }
-    expect([...a.mem.keys()].filter((k) => k !== 'theme')).toEqual([]) // (theme: the test's own setting, see boot)
+    expect([...a.mem.keys()].filter((k) => k !== 'theme' && k !== 'xmas')).toEqual([]) // (theme, xmas: the test's own settings, see boot)
   })
   it('logs in with an npub, shows the feed, remembers who you are', async () => {
     const a = boot()
@@ -444,10 +444,10 @@ describe('reposts of the people you follow', () => {
 describe('the switches in Settings', () => {
   it('every rule, the reposts and the pictures options is a switch (a checkbox announced as on/off), with the words first and the switch at the end, and one line that says what on and off mean', async () => {
     const a = boot({ stored: { me } }); await tick(80); await a.go('#/settings'); await tick(100)
-    const rows = [...a.root.querySelectorAll('label.check')]; expect(rows).toHaveLength(12) // six rules + reposts + pictures + the Halloween theme + reading people where they write + real profile pictures + saying you publish from Quill
+    const rows = [...a.root.querySelectorAll('label.check')]; expect(rows).toHaveLength(13) // six rules + reposts + pictures + the Halloween and Christmas themes + reading people where they write + real profile pictures + saying you publish from Quill
     for (const r of rows) { const input = r.querySelector('input')!; expect(input.type).toBe('checkbox'); expect(input.getAttribute('role')).toBe('switch'); expect(r.firstElementChild!.tagName).toBe('SPAN'); expect(r.lastElementChild).toBe(input) }
     expect(a.root.querySelector('.settings .meta')!.textContent).toBe('On = the rule hides what meets its condition. Off = it hides nothing.')
-    const rules = rows.filter((r) => !/Halloween|repost|pictures|where they write|profile pictures|from Quill/.test(r.textContent!)); expect(rules).toHaveLength(6)
+    const rules = rows.filter((r) => !/Halloween|Christmas|repost|pictures|where they write|profile pictures|from Quill/.test(r.textContent!)); expect(rules).toHaveLength(6)
     expect(rules.map((r) => (r.querySelector('input') as HTMLInputElement).checked)).toEqual([true, true, true, true, true, true]) // all on by default
   })
 })
@@ -932,6 +932,28 @@ describe('the Halloween theme', () => {
   })
 })
 
+describe('the Christmas theme', () => {
+  const IN = new Date(2026, 11, 20, 12).getTime(), JAN = new Date(2027, 0, 5, 12).getTime(), OUT = new Date(2026, 2, 3, 12).getTime(), HAL = new Date(2026, 9, 28, 12).getTime()
+  const themed = () => document.documentElement.getAttribute('data-theme')
+  it('turns itself on from 1 December to 6 January: colours, a tree and snowflakes, a red quill and the festive wording', async () => {
+    const a = boot({ events: [list(me, 3, [])], stored: { me, xmas: '' }, clock: { now: IN } }); await tick(200)
+    expect(themed()).toBe('christmas'); expect(a.root.querySelector('.top .snow svg')).not.toBeNull(); expect(a.root.querySelector('.wordmark .xmas-tree')).not.toBeNull(); expect(a.root.querySelector('.cobweb')).toBeNull()
+    expect(a.root.querySelector('.wordmark svg.logo path')!.getAttribute('fill')).toBe('#e5484d'); expect(a.text()).toContain('Nothing here but fresh snow.')
+    const b = boot({ stored: { me, xmas: '' }, clock: { now: JAN } }); await tick(150); expect(themed()).toBe('christmas'); expect(b.root.querySelector('.snow')).not.toBeNull()
+    const c = boot({ stored: { me, xmas: '' }, clock: { now: OUT } }); await tick(150); expect(themed()).toBeNull(); expect(c.root.querySelector('.snow')).toBeNull()
+  })
+  it('its own switch: a tap is remembered and wins over the season; turning it on outside its season puts a hand-picked Halloween back to its own season', async () => {
+    const a = boot({ stored: { me, theme: 'halloween', xmas: '' }, clock: { now: OUT } }); await tick(150); expect(themed()).toBe('halloween'); await a.go('#/settings'); await tick(100)
+    const sw = () => [...a.root.querySelectorAll('label.check')].find((l) => l.textContent!.includes('Christmas theme'))!.querySelector('input') as HTMLInputElement
+    expect(sw().checked).toBe(false); sw().checked = true; sw().dispatchEvent(new Event('change', { bubbles: true })); await tick(60)
+    expect(a.mem.get('xmas')).toBe('christmas'); expect(a.mem.has('theme')).toBe(false); expect(themed()).toBe('christmas'); expect(a.root.querySelector('.snow')).not.toBeNull()
+    sw().checked = false; sw().dispatchEvent(new Event('change', { bubbles: true })); await tick(60)
+    expect(a.mem.get('xmas')).toBe('default'); expect(themed()).toBeNull()
+    const off = boot({ stored: { me, xmas: 'default' }, clock: { now: IN } }); await tick(150); expect(themed()).toBeNull(); expect(off.root.querySelector('.snow')).toBeNull()
+    const hal = boot({ stored: { me, xmas: '' }, clock: { now: HAL } }); await tick(150); expect(themed()).toBe('halloween'); expect(hal.root.querySelector('.snow')).toBeNull()
+  })
+})
+
 
 describe('the first screen does not wait for the follow graph', () => {
   const graphQuery = (f: Filter) => f.kinds?.length === 1 && f.kinds[0] === 3 && !!f.authors && f.limit === 200 // the follow lists of the people you follow
@@ -1041,6 +1063,10 @@ describe('light and dark', () => {
   it('the Halloween theme stays dark even with Light chosen, and says so in Settings', async () => {
     const a = boot({ stored: { me, scheme: 'light', theme: 'halloween' } }); await tick(100); expect(scheme()).toBeNull()
     await a.go('#/settings'); await tick(80); expect(a.text()).toContain('While the Halloween theme is on, Quill stays dark.')
+  })
+  it('so does the Christmas theme', async () => {
+    const a = boot({ stored: { me, scheme: 'light', xmas: 'christmas' } }); await tick(100); expect(scheme()).toBeNull()
+    await a.go('#/settings'); await tick(80); expect(a.text()).toContain('While the Christmas theme is on, Quill stays dark.')
   })
 })
 

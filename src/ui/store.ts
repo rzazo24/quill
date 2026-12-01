@@ -55,6 +55,15 @@ export const parseTheme = (raw: string | null): ThemeChoice => (raw === 'hallowe
 export const inHalloweenSeason = (d: Date): boolean => (d.getMonth() === 9 && d.getDate() >= 24) || (d.getMonth() === 10 && d.getDate() === 1)
 /** What is shown: an explicit choice always wins; without one, the season decides. */
 export const halloweenOn = (choice: ThemeChoice, now: Date): boolean => (choice === null ? inHalloweenSeason(now) : choice === 'halloween')
+/** The same for the Christmas theme, kept apart: 'christmas', 'default', or null (the season decides). */
+export type XmasChoice = 'christmas' | 'default' | null
+export const parseXmas = (raw: string | null): XmasChoice => (raw === 'christmas' || raw === 'default' ? raw : null)
+/** From 1 December to 6 January (local date): Christmas up to Epiphany. */
+export const inChristmasSeason = (d: Date): boolean => d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6)
+export const christmasOn = (choice: XmasChoice, now: Date): boolean => (choice === null ? inChristmasSeason(now) : choice === 'christmas')
+/** The festive theme shown, if any: the two seasons never meet, and a Halloween switched on by hand wins over the Christmas season. */
+export type Festive = 'halloween' | 'christmas' | null
+export const festiveOn = (theme: ThemeChoice, xmas: XmasChoice, now: Date): Festive => (halloweenOn(theme, now) && !(theme === null && xmas === 'christmas') ? 'halloween' : christmasOn(xmas, now) ? 'christmas' : null)
 
 /** Light or dark: chosen, or following the system ('auto'). Dark by default, as Quill always was. */
 export type Scheme = 'dark' | 'light' | 'auto'

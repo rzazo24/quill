@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { halloweenOn, inHalloweenSeason, parseTheme } from './store.js'
+import { festiveOn, halloweenOn, inChristmasSeason, inHalloweenSeason, parseTheme, parseXmas } from './store.js'
 
 describe('the Halloween theme: choice and season', () => {
   const day = (m: number, d: number) => new Date(2026, m - 1, d, 12)
@@ -12,5 +12,18 @@ describe('the Halloween theme: choice and season', () => {
   })
   it('reads only what it knows from storage', () => {
     expect([parseTheme('halloween'), parseTheme('default'), parseTheme(null), parseTheme('x'), parseTheme('')]).toEqual(['halloween', 'default', null, null, null])
+  })
+})
+
+describe('the Christmas theme: choice and season', () => {
+  const day = (y: number, m: number, d: number) => new Date(y, m - 1, d, 12)
+  it('is in season from 1 December to 6 January', () => {
+    expect([day(2026, 11, 30), day(2026, 12, 1), day(2026, 12, 31), day(2027, 1, 6), day(2027, 1, 7), day(2026, 10, 28)].map(inChristmasSeason)).toEqual([false, true, true, true, false, false])
+  })
+  it('one festive theme at a time: each follows its season, explicit choices win', () => {
+    expect(festiveOn(null, null, day(2026, 12, 20))).toBe('christmas'); expect(festiveOn(null, null, day(2026, 10, 28))).toBe('halloween'); expect(festiveOn(null, null, day(2026, 3, 3))).toBeNull()
+    expect(festiveOn(null, 'default', day(2026, 12, 20))).toBeNull(); expect(festiveOn(null, 'christmas', day(2026, 10, 28))).toBe('christmas')
+    expect(festiveOn('halloween', null, day(2026, 12, 20))).toBe('halloween'); expect(festiveOn('default', null, day(2026, 12, 20))).toBe('christmas')
+    expect([parseXmas('christmas'), parseXmas('default'), parseXmas(null), parseXmas('x')]).toEqual(['christmas', 'default', null, null])
   })
 })
