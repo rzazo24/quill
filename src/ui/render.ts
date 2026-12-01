@@ -18,6 +18,7 @@ import { AVATAR_STYLES, FONT_SIZES, SCHEMES, type Scheme, type AvatarStyle, type
 import { robotEl } from './robot-el.js'
 import { pixelEl } from './pixel-el.js'
 import { spookyEl } from './spooky-el.js'
+import { merryEl } from './merry-el.js'
 import { HELP, helpBlocks } from './help-text.js'
 import type { ListState } from '../data/relaylist.js'
 import { icon } from './icons.js'
@@ -257,7 +258,7 @@ export function avatarEl(pubkey: string, v: View, size: 'md' | 'lg' = 'md', chos
     box.append(img)
     return box
   }
-  if (style !== 'initials') return h('span', { class: size === 'lg' ? 'avatar lg art' : 'avatar art', 'aria-hidden': 'true' }, style === 'robots' ? robotEl(pubkey) : style === 'halloween' ? spookyEl(pubkey) : pixelEl(pubkey))
+  if (style !== 'initials') return h('span', { class: size === 'lg' ? 'avatar lg art' : 'avatar art', 'aria-hidden': 'true' }, style === 'robots' ? robotEl(pubkey) : style === 'halloween' ? spookyEl(pubkey) : style === 'christmas' ? merryEl(pubkey) : pixelEl(pubkey))
   const a = avatarOf(pubkey, v.names.get(pubkey))
   const el = h('span', { class: size === 'lg' ? 'avatar lg' : 'avatar', 'aria-hidden': 'true' }, a.letters)
   el.style.setProperty('--h', String(a.hue))

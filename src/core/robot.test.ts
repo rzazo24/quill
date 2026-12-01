@@ -57,3 +57,25 @@ describe('the Halloween creature of a key', () => {
     }
   })
 })
+
+import { CHARACTERS, merryOf } from './merry.js'
+
+describe('the Christmas character of a key', () => {
+  it('is the same every time, and different keys mostly give different pictures', () => {
+    expect(merryOf(keys[3]!)).toEqual(merryOf(keys[3]!)); expect(merryOf(keys[3]!.toUpperCase())).toEqual(merryOf(keys[3]!))
+    expect(new Set(keys.map((k) => JSON.stringify(merryOf(k)))).size).toBeGreaterThan(250)
+  })
+  it('uses all seven characters, evenly enough, over many keys', () => {
+    const count = new Map<string, number>(); for (const k of keys) { const c = merryOf(k).character; count.set(c, (count.get(c) ?? 0) + 1) }
+    expect([...count.keys()].sort()).toEqual([...CHARACTERS].sort()); for (const n of count.values()) expect(n).toBeGreaterThan(15)
+  })
+  it('is always drawable: known shapes only, numbers that are numbers, nothing external', () => {
+    for (const k of [...keys, '', 'zz', 'not a key at all', pk('0'), pk('f')]) {
+      const m = merryOf(k); expect(m.background).toMatch(/^#[0-9a-f]{6}$/); expect(m.parts.length).toBeGreaterThanOrEqual(4)
+      for (const p of m.parts) {
+        expect(['rect', 'circle', 'ellipse', 'path', 'line']).toContain(p.tag)
+        for (const [name, v] of Object.entries(p.attrs)) { expect(v, `${p.tag}.${name}`).not.toBe(''); expect(v).not.toMatch(/NaN|undefined|http|url\(|href/i) }
+      }
+    }
+  })
+})

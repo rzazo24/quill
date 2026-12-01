@@ -459,7 +459,7 @@ describe('avatar style', () => {
     const a = boot({ stored: { me } }); await tick(150)
     expect(people(a).length).toBeGreaterThan(0); expect(people(a).every((x) => !x.classList.contains('art') && /^[A-Z0-9]{2}$/.test(x.textContent!))).toBe(true)
     await a.go('#/settings'); await tick(100); const opts = [...a.root.querySelectorAll('.seg.avatars button')]
-    expect(opts.map((b) => b.lastChild!.textContent)).toEqual(['Initials', 'Robots', 'Pixels', 'Halloween']); expect(opts.map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false', 'false'])
+    expect(opts.map((b) => b.lastChild!.textContent)).toEqual(['Initials', 'Robots', 'Pixels', 'Halloween', 'Christmas']); expect(opts.map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false', 'false', 'false'])
     expect(opts[1]!.querySelector('.avatar.art svg.robot')).not.toBeNull(); expect(opts[2]!.querySelector('.avatar.art svg.pixel')).not.toBeNull(); expect(opts[3]!.querySelector('.avatar.art svg.spooky')).not.toBeNull(); expect(opts[0]!.querySelector('.avatar')!.classList.contains('art')).toBe(false)
   })
   it('robots and pixels replace the initials everywhere (cards and the account), as page elements and never as images, and the choice is remembered', async () => {
@@ -469,6 +469,7 @@ describe('avatar style', () => {
     await a.go('#/me'); await tick(150); expect(a.root.querySelector('.account .avatar.lg.art svg.robot')).not.toBeNull()
     await a.go('#/settings'); await tick(100); await pick(a, 'Pixels'); expect(a.mem.get('avatars')).toBe('pixels'); await a.go('#/'); await tick(200); expect(people(a).every((x) => x.querySelector('svg.pixel'))).toBe(true)
     await a.go('#/settings'); await tick(100); await pick(a, 'Halloween'); expect(a.mem.get('avatars')).toBe('halloween'); await a.go('#/'); await tick(200); expect(people(a).every((x) => x.querySelector('svg.spooky') && x.textContent === '')).toBe(true); expect(a.root.querySelectorAll('img').length).toBe(0)
+    await a.go('#/settings'); await tick(100); await pick(a, 'Christmas'); expect(a.mem.get('avatars')).toBe('christmas'); await a.go('#/'); await tick(200); expect(people(a).every((x) => x.querySelector('svg.merry') && x.textContent === '')).toBe(true); expect(a.root.querySelectorAll('img').length).toBe(0)
     const again = boot({ stored: { me, avatars: 'robots' } }); await tick(200); expect(people(again).every((x) => x.querySelector('svg.robot'))).toBe(true)
     await again.go('#/settings'); await tick(100); await pick(again, 'Initials'); expect(again.mem.has('avatars')).toBe(false)
   })
