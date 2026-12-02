@@ -1427,6 +1427,16 @@ describe('searching only people or only notes', () => {
   })
 })
 
+describe('tapping a #tag', () => {
+  it('opens the search with the tag in the box, looking in what is loaded', async () => {
+    const a = boot({ events: [...world, ev(friend, 'talking about #Quillish things', { created_at: 8000 })], stored: { me } }); await tick(300)
+    const link = a.root.querySelector('a.hashtag') as HTMLAnchorElement; expect(link.getAttribute('href')).toBe('#/tag/quillish')
+    await a.go('#/tag/quillish'); await tick(100)
+    expect((a.root.querySelector('input.search-box') as HTMLInputElement).value).toBe('#quillish')
+    expect(a.root.querySelector('.search-results article.note')!.textContent).toContain('talking about #Quillish things')
+  })
+})
+
 describe('the network search, on its own', () => {
   it('shows only the network\'s answer; "What is loaded" goes back; opening the search again starts on What is loaded', async () => {
     const a = boot({ events: [...world, ev(friend, 'loaded quillish note', { created_at: 8000 })], stored: { me }, searchable: [ev(far, 'network quillish note', { created_at: 7000 })] }); await tick(300)

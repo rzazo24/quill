@@ -27,6 +27,12 @@ describe('hostile content stays text', () => {
     expect(el.querySelector('b')).toBeNull()
     expect(el.querySelector('header strong')!.textContent).toBe('<b onmouseover=alert(1)>x</b>')
   })
+  it('#tags are links to the search with the tag; numbers, words with # inside, addresses and quoted notes are left alone', () => {
+    const el = document.createElement('div'); el.append(renderContent('#Nostr and #café, not a#b, #1 or https://x.example/#frag', v))
+    expect([...el.querySelectorAll('a.hashtag')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['#Nostr', '#/tag/nostr'], ['#café', '#/tag/caf%C3%A9']])
+    expect(el.textContent).toBe('#Nostr and #café, not a#b, #1 or https://x.example/#frag')
+    const plain = document.createElement('div'); plain.append(renderContent('#nostr', { ...v, plainLinks: true })); expect(plain.querySelector('a')).toBeNull()
+  })
   it('hidden characters are removed before display', () => {
     expect(renderContent('a‮b​c', v).textContent).toBe('abc')
   })

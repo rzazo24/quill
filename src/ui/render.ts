@@ -206,6 +206,22 @@ function videoEl(href: string, v: View): HTMLElement {
   return box
 }
 
+/** #tags in a note's text become links to the search with that tag (not inside a quoted note, which is one link itself, nor in "a#b" or "&#39;"). */
+const HASHTAG = /(^|[^\p{L}\p{N}_&#/])#([\p{L}\p{N}_-]{1,60})/gu
+function hashtags(text: string, v: View, media?: Media): (string | HTMLElement)[] {
+  if (v.plainLinks) return emojify(text, v, media)
+  const out: (string | HTMLElement)[] = []
+  let last = 0
+  for (const m of text.matchAll(HASHTAG)) {
+    const at = (m.index ?? 0) + m[1]!.length, tag = m[2]!
+    if (/^\d+$/.test(tag)) continue // "#1", "#2026": a number, not a topic
+    out.push(...emojify(text.slice(last, at), v, media), h('a', { class: 'hashtag', href: `#/tag/${encodeURIComponent(tag.toLowerCase())}` }, '#' + tag))
+    last = at + 1 + tag.length
+  }
+  out.push(...emojify(text.slice(last), v, media))
+  return out
+}
+
 /** `vouch`: the author, and whoever brought the note to the reader (a followed account that reposted it or quotes it). Its pictures load by themselves
  *  (with the setting on) when any of them is followed. */
 export function renderContent(raw: string, v: View, fromId?: string, vouch: string[] = [], media?: Media): DocumentFragment {
@@ -227,7 +243,7 @@ export function renderContent(raw: string, v: View, fromId?: string, vouch: stri
       frag.append(q ? quoteCard(q, v, href, vouch) : threadChip(href, v, 'quotedNote')) // the quoted note itself, inside; until it is known (or if no relay has it), the button to it
     }
     else for (const seg of segments(part.value)) {
-      if (seg.type === 'text') { for (const piece of splitBlossom(seg.value)) frag.append(...(piece.type === 'text' ? emojify(piece.value, v, media) : [blossomEl(piece.raw, piece.ref, v, media)])); continue }
+      if (seg.type === 'text') { for (const piece of splitBlossom(seg.value)) frag.append(...(piece.type === 'text' ? hashtags(piece.value, v, media) : [blossomEl(piece.raw, piece.ref, v, media)])); continue }
       frag.append(v.plainLinks ? plainLink(seg.href, seg.value, v, auto, media) : isImageUrl(seg.href) ? imageEl(seg.href, v, auto, media) : isVideoUrl(seg.href) ? videoEl(seg.href, v) : h('a', { class: 'ext', href: seg.href, rel: 'noopener noreferrer nofollow', target: '_blank' }, seg.value))
       const d = seg.type === 'link' && !v.plainLinks && vouch[0] ? primalArticle(seg.href) : null
       if (d) { // an article shared as a Primal address: if its author really has one by that name, offer to read it here

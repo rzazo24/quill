@@ -116,7 +116,7 @@ export function parseRoute(hash: string): Route {
   if (hash === '#/me/following' || hash === '#/me/followers') return { name: 'people', list: hash === '#/me/following' ? 'following' : 'followers' }
   const u = /^#\/user\/(.+)$/.exec(hash)
   if (u) { const r = parseIdentity(decodeURIComponent(u[1]!)); if (r.ok) return { name: 'user', pubkey: r.pubkey } } // an account: its key in hex, npub or nprofile
-  return hash === '#/search' ? { name: 'search' } : hash === '#/mentions' ? { name: 'mentions' } : hash === '#/me' ? { name: 'me' } : hash === '#/help' ? { name: 'help' } : hash === '#/settings' ? { name: 'settings' } : hash === '#/settings/filter' ? { name: 'settings', focus: 'filter' } : { name: 'following' }
+  return hash === '#/search' || /^#\/tag\/[^/]+$/.test(hash) ? { name: 'search' } : hash === '#/mentions' ? { name: 'mentions' } : hash === '#/me' ? { name: 'me' } : hash === '#/help' ? { name: 'help' } : hash === '#/settings' ? { name: 'settings' } : hash === '#/settings/filter' ? { name: 'settings', focus: 'filter' } : { name: 'following' }
 }
 
 export function startApp(root: HTMLElement, deps: Deps): void {
@@ -572,7 +572,18 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   let searchTip: HTMLElement | null = null
   let searchPageEl: HTMLElement | null = null
   /** The search page is built once and kept: typing only redraws the results under the box, so the box keeps its focus and what was typed. */
+  /** `#/tag/<tag>` (a hashtag tapped in a note) puts `#tag` in the box, once per tap: what the reader types afterwards stays theirs. */
+  let tagFromHash: string | null = null
+  function takeTagFromHash(): void {
+    const m = /^#\/tag\/([^/]+)$/.exec(deps.location.hash), tag = m ? tagOf('#' + ((): string => { try { return decodeURIComponent(m[1]!) } catch { return '' } })()) : null
+    if (tag === tagFromHash) return
+    tagFromHash = tag
+    if (!tag) return
+    searchQuery = '#' + tag; searchWhere = 'loaded'; searchFiltersPaint?.()
+    if (searchInput) searchInput.value = searchQuery
+  }
   function searchPage(): HTMLElement {
+    takeTagFromHash()
     if (searchPageEl) { drawSearch(); return searchPageEl }
     deps.onHash(() => { // opened again from another page: back to what is loaded (the network is chosen on purpose, each time)
       const r = parseRoute(deps.location.hash).name === 'search'
