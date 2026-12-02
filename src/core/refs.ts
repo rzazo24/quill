@@ -11,7 +11,9 @@ export type Part =
   /** an address of any other kind (a live stream, a calendar event, a list…): Quill names what it is, it does not show it */
   | { type: 'other'; value: string; kind: number }
 
-const REF = /nostr:(npub1[a-z0-9]{58}|nprofile1[a-z0-9]+|note1[a-z0-9]{58}|nevent1[a-z0-9]+|naddr1[a-z0-9]+)/g
+// `nostr:` is optional: some apps (Nostr Vault) write a bare `nevent1…`. A bare one counts only standing on its own, not inside a word or an address
+// (https://njump.me/nevent1… stays the link it is).
+const REF = /(?:nostr:|(?<![\w/.:=?#&@-]))(npub1[a-z0-9]{58}|nprofile1[a-z0-9]+|note1[a-z0-9]{58}|nevent1[a-z0-9]+|naddr1[a-z0-9]+)/g
 export const ARTICLE_KIND = 30023
 const tidy = (relays: string[] | undefined): string[] => [...new Set((relays ?? []).map((r) => normalizeRelay(r)).filter((r): r is string => !!r))].slice(0, 3)
 

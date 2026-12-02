@@ -52,4 +52,9 @@ describe('primalArticle', () => {
     expect(primalArticle('https://primal.net/ContraMundum')).toBeNull(); expect(primalArticle('https://primal.net/a/b/c')).toBeNull()
     expect(primalArticle('http://primal.net/x/y')).toBeNull(); expect(primalArticle('https://evil.net/x/y')).toBeNull(); expect(primalArticle('not a url')).toBeNull()
   })
+  it('reads a bare reference too (some apps leave out nostr:), but not one inside an address or a word', () => {
+    expect(refs(`${nevent}\nnostr:${note}`)).toEqual([refs(`nostr:${nevent}`)[0], { type: 'text', value: '\n' }, { type: 'note', value: note, id }])
+    expect(refs(`see ${npub}.`)).toEqual([{ type: 'text', value: 'see ' }, { type: 'person', value: npub, pubkey: pk }, { type: 'text', value: '.' }])
+    for (const t of [`https://njump.me/${nevent}`, `x${npub}`, `?id=${note}`]) expect(refs(t)).toEqual([{ type: 'text', value: t }])
+  })
 })
