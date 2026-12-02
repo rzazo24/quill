@@ -1468,6 +1468,18 @@ describe('while the reader is scrolling', () => {
     a.root.dispatchEvent(new Event('touchend')); await tick(800)
     expect(a.text()).not.toContain('Text first')
   })
+  it('a lost touchend (the finger lifted off a piece of the page a draw replaced) does not freeze it: a new touch, or a while with no movement, lets it draw', async () => {
+    const a = boot({ stored: { me } }); await tick(500)
+    a.root.dispatchEvent(new Event('touchmove')) // and no touchend ever reaches root
+    ;[...a.root.querySelectorAll('button')].find((b) => b.textContent === 'ES')!.click(); await tick(400)
+    expect(a.text()).toContain('Text first')
+    a.root.dispatchEvent(Object.assign(new Event('touchstart'), { touches: [{}] })); await tick(500) // the next tap starts clean
+    expect(a.text()).not.toContain('Text first')
+    const b = boot({ stored: { me } }); await tick(500)
+    b.root.dispatchEvent(new Event('touchmove'))
+    ;[...b.root.querySelectorAll('button')].find((x) => x.textContent === 'ES')!.click(); await tick(2200) // no touch at all: it draws once the drag is stale
+    expect(b.text()).not.toContain('Text first')
+  })
 })
 
 describe('reading people where they write', () => {

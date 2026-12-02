@@ -353,7 +353,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   let goToNote: string | null = null // a thread opened at one of its replies (from Mentions, say): once it is drawn, it is brought into view
   // the reader's finger or a page still gliding: drawing then would swap the scrolling <main> under them and stop the scroll (on iOS, every time)
   let barsLast = 0 // where the main box was last seen by the bars: a drawing that puts the reader back moves it too, so that jump is not taken for the reader scrolling down
-  let dragging = false, scrolledAt = 0, drawnAt = 0, drawLater: ReturnType<typeof setTimeout> | undefined
+  let dragging = false, movedAt = 0, scrolledAt = 0, drawnAt = 0, drawLater: ReturnType<typeof setTimeout> | undefined
   let askedLast: string | null = null // the question on screen at the last drawing (by its label): a new one gets the focus
   const watched = new WeakSet<Element>() // the scrolling box is kept between drawings: its listener goes on once
   let loudLoad = false // the next load of the page on screen shows that it is loading (the reader asked for it); the others are quiet
@@ -1787,7 +1787,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
   }
 
   function draw(): void {
-    const moving = () => dragging || Date.now() - scrolledAt < 350
+    const moving = () => (dragging && Date.now() - movedAt < 1500) || Date.now() - scrolledAt < 350
     if (!scrollToTop && restoreScroll === null && moving()) {
       if (drawLater === undefined) { const wait = () => { drawLater = setTimeout(() => { if (moving()) wait(); else { drawLater = undefined; drawNow() } }, 200) }; wait() }
       return
@@ -1916,7 +1916,11 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     scrollToTop = false
   }
 
-  root.addEventListener('touchmove', () => { dragging = true; goToNote = null }, { passive: true })
+  // A finger that lifts off a piece of the page a draw has just replaced sends its touchend to that detached piece: it never reaches root, and
+  // `dragging` would stay on for good, holding back every draw (the page frozen half-loaded, taps doing nothing, only scrolling left). So a new
+  // touch starts clean, and a drag with no movement for a while no longer counts.
+  root.addEventListener('touchstart', (e: TouchEvent) => { if (e.touches.length === 1) dragging = false }, { passive: true })
+  root.addEventListener('touchmove', () => { dragging = true; movedAt = Date.now(); goToNote = null }, { passive: true })
   root.addEventListener('wheel', () => { goToNote = null }, { passive: true })
   for (const end of ['touchend', 'touchcancel']) root.addEventListener(end, () => { if (dragging) { dragging = false; scrolledAt = Date.now() } }, { passive: true })
   root.addEventListener('scroll', () => { if (Date.now() - drawnAt > 150) scrolledAt = Date.now() }, { passive: true, capture: true }) // (not the scroll a draw itself puts back)
