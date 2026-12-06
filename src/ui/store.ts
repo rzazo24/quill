@@ -31,8 +31,13 @@ export const FONT_SIZES: readonly FontSize[] = ['small', 'normal', 'large', 'xla
 export const parseFont = (raw: string | null): FontSize => (FONT_SIZES as readonly string[]).includes(raw ?? '') ? (raw as FontSize) : 'normal'
 
 /** What Following shows: the people you follow, or the wider network (the people they follow). */
-export type FeedMode = 'follows' | 'network' | 'popular' | 'highlights'
-export const parseFeedMode = (raw: string | null): FeedMode => (raw === 'network' || raw === 'popular' || raw === 'highlights' ? raw : 'follows')
+export type FeedMode = 'follows' | 'network' | 'popular' | 'highlights' | 'tags'
+export const parseFeedMode = (raw: string | null): FeedMode => (raw === 'network' || raw === 'popular' || raw === 'highlights' || raw === 'tags' ? raw : 'follows')
+/** The #tags the reader follows (this device only): lower case, without the #, at most 20. */
+export const MAX_TAGS = 20
+export function parseTags(raw: string | null): string[] {
+  try { const v = JSON.parse(raw ?? '[]') as unknown; return Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && /^[\p{L}\p{N}_-]{1,60}$/u.test(x)).map((x) => x.toLowerCase()))].slice(0, MAX_TAGS) : [] } catch { return [] }
+}
 
 /** What the round picture of an account is made of. Nothing is loaded in any of them. */
 export type AvatarStyle = 'initials' | 'robots' | 'pixels' | 'halloween' | 'christmas'

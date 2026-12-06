@@ -91,3 +91,14 @@ export async function searchTag(f: Fetcher, tag: string, ctx: Context, settings:
   const seen = new Set<string>()
   return judgeAll(found.filter((e) => e.kind === 1 && e.tags.some((t) => t[0] === 't' && (t[1] ?? '').toLowerCase() === tag) && !seen.has(e.id) && seen.add(e.id)), ctx, here)
 }
+
+/** The "Tags" feed: the newest notes with any of the #tags the reader follows, from their own relays. Judged as a #tag search is (no "outside your
+ *  network" rule: these are strangers on purpose), so the other rules (muted, spam-like text…) still fold what they catch. */
+export async function loadTagFeed(f: Fetcher, tags: string[], ctx: Context, settings: Settings, limit = 100): Promise<Judged[]> {
+  if (!tags.length) return []
+  const want = new Set(tags), found = await f.query({ kinds: [1], '#t': tags, limit })
+  const here: Settings = { ...settings, rules: { ...settings.rules, outsideNetwork: false } }
+  const seen = new Set<string>()
+  const notes = found.filter((e) => e.kind === 1 && e.tags.some((t) => t[0] === 't' && want.has((t[1] ?? '').toLowerCase())) && !seen.has(e.id) && seen.add(e.id)).sort((a, b) => b.created_at - a.created_at)
+  return judgeAll(notes, ctx, here)
+}

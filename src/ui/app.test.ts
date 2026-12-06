@@ -1826,3 +1826,21 @@ describe('fixing what the relay check finds', () => {
     expect(JSON.parse(a.mem.get('relays')!)).toEqual(['wss://lacks.example']); expect(a.text()).not.toContain('down.example')
   })
 })
+
+describe('following a #tag', () => {
+  it('the tag\'s search page offers Follow; then a Tags feed appears with its notes from anyone; stopping the last one takes the feed away', async () => {
+    const tagged = ev(pk('7'), 'a stranger on #Quillish things', { created_at: 8500, tags: [['t', 'quillish']] })
+    const a = boot({ events: [...world, tagged], stored: { me } }); await tick(200)
+    expect([...a.root.querySelectorAll('.seg.feedmode button')].map((b) => b.textContent)).not.toContain('Tags')
+    await a.go('#/tag/quillish'); await tick(600)
+    ;[...a.root.querySelectorAll('.tag-follow button')].find((b) => b.textContent === 'Follow #quillish')!.dispatchEvent(new Event('click')); await tick(20)
+    expect(a.mem.get('tags')).toBe('["quillish"]'); expect(a.root.querySelector('.tag-follow button')!.textContent).toBe('Following #quillish · stop')
+    await a.go('#/'); await tick(150)
+    ;[...a.root.querySelectorAll('.seg.feedmode button')].find((b) => b.textContent === 'Tags')!.dispatchEvent(new Event('click')); await tick(300)
+    expect(a.text()).toContain('a stranger on #Quillish things'); expect(a.root.querySelector('.tags-line a.hashtag')!.getAttribute('href')).toBe('#/tag/quillish')
+    await a.go('#/tag/quillish'); await tick(100)
+    ;(a.root.querySelector('.tag-follow button') as HTMLButtonElement).dispatchEvent(new Event('click')); await tick(20)
+    expect(a.mem.has('tags')).toBe(false); await a.go('#/'); await tick(200)
+    expect([...a.root.querySelectorAll('.seg.feedmode button')].map((b) => b.textContent)).not.toContain('Tags'); expect(a.root.querySelector('.seg.feedmode button[aria-pressed="true"]')!.textContent).toBe('Follows')
+  })
+})

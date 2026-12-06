@@ -573,3 +573,7 @@ ul.zap-history li > .meta { flex: none; font-size: .8rem }
 .rc-lines { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; font-size: .92rem }
 .rc-lines .good-line::before { content: '✓ '; color: var(--accent) } .rc-lines .bad-line::before, .relay-check > .bad-line::before { content: '! '; color: var(--red); font-weight: 700 }
 .rc-flags { color: var(--amber) } .rc-summary { margin: 8px 0 0; font-weight: 600 }
+
+/* following a #tag: the button on its search page, and the line of followed tags on top of the Tags feed */
+.tag-follow { display: grid; gap: 4px } .tag-follow button { justify-self: start } .tag-follow .meta { margin: 0 }
+.tags-line { margin: 0; overflow-wrap: anywhere }
