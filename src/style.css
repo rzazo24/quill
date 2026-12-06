@@ -282,11 +282,10 @@ button.icon.spinning svg { animation: spin .9s linear infinite }
 .person .who { display: grid; min-width: 0; flex: 1 } .person .who strong, .person .who .meta { overflow-wrap: anywhere }
 .person .tag { flex: none; font-size: 11px; color: var(--accent); border: 1px solid var(--border); border-radius: 8px; padding: 1px 7px }
 
-/* reading down gives the bottom bar and the write button back to the text, sliding down; scrolling up (or going near the top) slides them back. The slide is kept even
-   with "reduce motion" on, because it is how the reader asked to see it (a short, one-axis slide, no spinning or zooming). */
-.tabbar { transition: transform .35s ease } .fab, .fab-search { transition: transform .35s ease, opacity .35s ease }
-#app.bars-hidden .tabbar { transform: translateY(100%) }
-#app.bars-hidden .fab, #app.bars-hidden .fab-search { transform: translateY(calc(100% + 40px)); opacity: 0; pointer-events: none }
+/* reading down slides the bottom bar off the screen and the search and write buttons down into its place (they stay usable); scrolling up (or going near
+   the top) brings the bar back and lifts them to where they were. The slide is kept even with "reduce motion" on, because it is how the reader asked to see
+   it (a short, one-axis slide, no spinning or zooming). */
+.tabbar { transition: transform .35s ease } .fab, .fab-search { transition: transform .35s ease }
 
 /* wide screens (1100 px and up): Following, Mentions and Me side by side, each scrolling on its own, and a panel on the right for what you open */
 #app.wide { --col: 1760px }
@@ -500,15 +499,17 @@ label.file-button { display: inline-flex; align-items: center; gap: 6px; cursor:
 
 /* The tab bar floats: a capsule clear of the screen's edges that stays on screen while you scroll (the search and write buttons still hide).
    --tab-h stays "the room the bar takes from the bottom", so everything that sits above it (buttons, toasts, the end of the list) still clears it. */
-:root { --pill-h: 56px; --bar-inset: env(safe-area-inset-bottom); --tab-h: calc(var(--pill-h) + 18px + var(--bar-inset) * .35) } /* with --tab-safe (half the inset): the bar's top plus a little air */
+:root { --pill-h: 56px; --bar-inset: env(safe-area-inset-bottom); --bar-bottom: calc(var(--bar-inset) * .7 + 3px); --tab-h: calc(var(--pill-h) + 18px + var(--bar-inset) * .35) } /* with --tab-safe (half the inset): the bar's top plus a little air */
 html, html.edge-gap body { background: var(--bg) } /* nothing to continue under a floating bar */
-.tabbar { left: 12px; right: 12px; bottom: calc(var(--bar-inset) * .7 + 3px); width: auto; max-width: calc(var(--col) - 24px); height: var(--pill-h); padding: 5px; gap: 4px;
+.tabbar { left: 12px; right: 12px; bottom: var(--bar-bottom); width: auto; max-width: calc(var(--col) - 24px); height: var(--pill-h); padding: 5px; gap: 4px;
   border: 1px solid var(--border); border-radius: 999px; background: color-mix(in srgb, var(--panel) 88%, transparent); -webkit-backdrop-filter: blur(16px) saturate(1.3); backdrop-filter: blur(16px) saturate(1.3); box-shadow: 0 8px 28px rgba(0,0,0,.45) }
 html[data-scheme=light] .tabbar { box-shadow: 0 6px 22px rgba(23,33,43,.16) } /* the bar's own colour in every theme, light included */
 .tabbar .tab { position: relative; min-height: 0; padding: 0; border-top: 0; border-radius: 999px; transition: background .2s }
 .tabbar .tab.on { background: rgba(var(--accent-rgb),.14) } /* the open tab: a lighter capsule inside the bar */
 html.edge-gap .tabbar .tab { padding-top: 0 }
-#app.bars-hidden .tabbar { transform: none } /* it no longer gives its room back while reading */
+#app.bars-hidden .tabbar { transform: translateY(calc(var(--pill-h) + var(--bar-bottom) + 8px)) }
+/* the buttons' bottom is var(--tab-h) + var(--tab-safe) + 1px (below); hidden, they sit centred where the bar was (53 px buttons in a 56 px bar) */
+#app.bars-hidden .fab, #app.bars-hidden .fab-search { transform: translateY(calc(var(--tab-h) + var(--tab-safe) - var(--bar-bottom) - .5px)) }
 .tab .badge { top: 4px; right: 14px }
 
 /* The installed iPhone app draws under the status bar (black-translucent), so the top takes the page's own colour in every theme. There iOS reports
@@ -517,7 +518,7 @@ html.edge-gap .tabbar .tab { padding-top: 0 }
 html.edge-gap { --bar-inset: 34px; --tab-safe: 17px; --tab-lift: 6px }
 /* there the capsule sits level with the system's own apps' bars (WhatsApp's, measured side by side: about 21px up; 27px was a little high, 10px too low);
    --tab-h shrinks by the same amount so the buttons and the end of the list follow it down */
-html.edge-gap .tabbar { bottom: 21px }
+html.edge-gap { --bar-bottom: 21px }
 html.edge-gap { --tab-h: calc(var(--pill-h) + 24px) }
 
 /* the search and write buttons: a little smaller, and a little closer to the floating bar */
