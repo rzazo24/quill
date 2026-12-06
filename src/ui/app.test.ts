@@ -19,7 +19,7 @@ const roots: HTMLElement[] = []
 /** A choice in the search Filters (Show / Search in): its buttons are there even while the panel is folded. */
 const pickFilter = (a: { root: HTMLElement }, label: string) => ([...a.root.querySelectorAll('.search-filters button')].find((b) => b.textContent === label) as HTMLButtonElement).click()
 
-function boot(opts: { checkRelay?: (url: string, mine: string[]) => Promise<RelayReport>; silent?: { on: boolean }; events?: Event[]; delayMs?: number; stored?: Record<string, string>; languages?: string[]; env?: { ios: boolean; standalone: boolean }; clock?: { now: number }; newer?: { value: boolean }; reachable?: (url: string) => boolean; goBack?: () => void; wide?: { value: boolean }; copy?: (text: string) => void; searchable?: Event[]; onlyWhenAll?: (e: Event) => boolean; slowFor?: (f: Filter) => number; failFor?: (f: Filter) => boolean; light?: { value: boolean }; elsewhere?: { relay: string; events: Event[]; delayMs: number }; avatarProxy?: string; pick?: unknown; saveFile?: (name: string, text: string) => void; aiFetch?: typeof fetch } = {}) {
+function boot(opts: { sent?: [string, string[]][]; checkRelay?: (url: string, mine: string[]) => Promise<RelayReport>; silent?: { on: boolean }; events?: Event[]; delayMs?: number; stored?: Record<string, string>; languages?: string[]; env?: { ios: boolean; standalone: boolean }; clock?: { now: number }; newer?: { value: boolean }; reachable?: (url: string) => boolean; goBack?: () => void; wide?: { value: boolean }; copy?: (text: string) => void; searchable?: Event[]; onlyWhenAll?: (e: Event) => boolean; slowFor?: (f: Filter) => number; failFor?: (f: Filter) => boolean; light?: { value: boolean }; elsewhere?: { relay: string; events: Event[]; delayMs: number }; avatarProxy?: string; pick?: unknown; saveFile?: (name: string, text: string) => void; aiFetch?: typeof fetch } = {}) {
   const root = document.createElement('div'); document.body.append(root); roots.push(root)
   const location = { hash: '' }, listeners: (() => void)[] = []
   // the tests do not depend on today's date: without a clock of their own, the Halloween season (late October) and the Christmas one are not let in by themselves (a test that wants Christmas stores xmas: '', so the season decides)
@@ -27,7 +27,7 @@ function boot(opts: { checkRelay?: (url: string, mine: string[]) => Promise<Rela
   startApp(root, {
     ...(opts.avatarProxy ? { avatarProxy: opts.avatarProxy } : {}),
     ...(opts.pick !== undefined ? { pickSource: async () => opts.pick } : {}),
-    fetcher: { ...(opts.silent ? { activity: () => ({ asked: Date.now(), answered: opts.silent!.on ? 0 : Date.now() }) } : {}), query: async (f, o) => { calls.n++; filters.push(f); if (opts.failFor?.(f)) throw new Error('relay trouble'); if (o?.only) { const el = opts.elsewhere; if (!el || !o.only.includes(el.relay)) return []; await new Promise((r) => setTimeout(r, el.delayMs)); return el.events.filter((e) => answers(f, e)) } return base.query(f, o) }, reconnect: () => { reconnects.n++ } }, env: opts.env, goBack: opts.goBack, nowMs: opts.clock ? () => opts.clock!.now : undefined, onVisible: (cb) => visible.push(cb), onTick: (cb) => ticks.push(cb), onPoll: (cb) => polls.push(cb), setRelays: (l) => setRelays.push(l), probeRelay: async (u) => (opts.reachable ?? (() => true))(u), ...(opts.checkRelay ? { checkRelay: opts.checkRelay } : {}), isWide: () => !!opts.wide?.value, verify: (e) => e.content !== 'tampered', prefersLight: () => !!opts.light?.value, onSchemeChange: (cb) => schemeChanged.push(cb), onWide: (cb) => wideChanged.push(cb), reload: () => { reloads.n++ },
+    fetcher: { ...(opts.silent ? { activity: () => ({ asked: Date.now(), answered: opts.silent!.on ? 0 : Date.now() }) } : {}), query: async (f, o) => { calls.n++; filters.push(f); if (opts.failFor?.(f)) throw new Error('relay trouble'); if (o?.only) { const el = opts.elsewhere; if (!el || !o.only.includes(el.relay)) return []; await new Promise((r) => setTimeout(r, el.delayMs)); return el.events.filter((e) => answers(f, e)) } return base.query(f, o) }, reconnect: () => { reconnects.n++ } }, env: opts.env, goBack: opts.goBack, nowMs: opts.clock ? () => opts.clock!.now : undefined, onVisible: (cb) => visible.push(cb), onTick: (cb) => ticks.push(cb), onPoll: (cb) => polls.push(cb), setRelays: (l) => setRelays.push(l), probeRelay: async (u) => (opts.reachable ?? (() => true))(u), ...(opts.checkRelay ? { checkRelay: opts.checkRelay } : {}), ...(opts.sent ? { publisher: { publish: async (e: Event, rl?: string[]) => { opts.sent!.push([e.id, rl ?? []]); return Object.fromEntries((rl ?? []).map((r) => [r, 'ok' as const])) } } } : {}), isWide: () => !!opts.wide?.value, verify: (e) => e.content !== 'tampered', prefersLight: () => !!opts.light?.value, onSchemeChange: (cb) => schemeChanged.push(cb), onWide: (cb) => wideChanged.push(cb), reload: () => { reloads.n++ },
     copy: opts.copy, saveFile: opts.saveFile, aiFetch: opts.aiFetch,
     searchFetcher: opts.searchable ? { query: async (f: Filter) => opts.searchable!.filter((e) => answers(f, e) && (!(f as { search?: string }).search || e.content.toLowerCase().includes((f as { search: string }).search.toLowerCase()))) } : undefined,
     checkVersion: opts.newer ? async () => { asked.n++; return opts.newer!.value } : undefined, languages: opts.languages ?? ['en'], location, onHash: (cb) => listeners.push(cb), setHash: (h) => { location.hash = h; listeners.forEach((l) => l()) },
@@ -1804,5 +1804,25 @@ describe('the top of the feed', () => {
     expect(a.text()).not.toContain('Nothing hidden')
     ;(a.root.querySelector('.feedmode-row .filter-btn') as HTMLButtonElement).click(); await tick(80)
     expect(a.root.querySelector('.settings')).not.toBeNull()
+  })
+})
+
+describe('fixing what the relay check finds', () => {
+  it('a relay that lacks some of the reader\'s notes gets them, as they are, and is checked again; one that does not answer can be removed from the list', async () => {
+    const sent: [string, string[]][] = []
+    const own = [ev(me, 'my first note', { created_at: 9000 }), ev(me, 'my second note', { created_at: 8000 })], mine = own.map((e) => e.id)
+    let fixed = false
+    const checkRelay = async (url: string, ids: string[]): Promise<RelayReport> => url.includes('down')
+      ? { url, openMs: null, info: null, newestAge: null, holds: null, write: null }
+      : { url, openMs: 50, info: null, newestAge: 10, holds: { found: fixed ? ids.length : ids.length - 1, of: ids.length }, held: fixed ? ids : ids.slice(1), write: { state: 'accepted' } }
+    const a = boot({ events: [...world, ...own], stored: { me, relays: JSON.stringify(['wss://lacks.example', 'wss://down.example']) }, checkRelay, sent }); await tick(200)
+    await a.go('#/settings/relays'); await tick(60)
+    ;[...a.root.querySelectorAll('button')].find((b) => b.textContent === 'Check my relays')!.click(); await tick(150)
+    const send = [...a.root.querySelectorAll('button')].find((b) => b.textContent === 'Send it the 1 it lacks') as HTMLButtonElement
+    fixed = true; send.click(); await tick(800)
+    expect(sent).toEqual([[mine[0]!, ['wss://lacks.example']]]) // the one it lacked, to that relay only
+    expect(a.text()).toContain('It took 1 of 1.'); expect(a.text()).toContain(`Holds ${mine.length} of your last ${mine.length} notes`)
+    ;[...a.root.querySelectorAll('button')].find((b) => b.textContent === 'Remove it from my list')!.click(); await tick(80)
+    expect(JSON.parse(a.mem.get('relays')!)).toEqual(['wss://lacks.example']); expect(a.text()).not.toContain('down.example')
   })
 })

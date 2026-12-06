@@ -15,6 +15,12 @@ export interface RelayCheckProps {
   asked: number
   nowMs: number
   onRun: () => void
+  /** Sends a relay the reader's notes it lacks (absent: no signer-free copy possible, the button is left out) */
+  onSendMissing?: (url: string) => void
+  /** Takes a relay out of the reader's list (absent for the last one) */
+  onRemove?: (url: string) => void
+  /** per relay, how sending its missing notes went */
+  sending?: Map<string, { state: 'sending' } | { state: 'done'; ok: number; of: number }>
   back: HTMLElement
 }
 
@@ -41,7 +47,8 @@ export function problems(r: RelayReport): string[] {
 function card(p: RelayCheckProps, url: string): HTMLElement {
   const r = p.reports?.get(url), L = p.lang
   if (!r || r === 'checking') return h('li', { class: 'relay-check card' }, h('h3', {}, host(url)), h('p', { class: 'status loading', role: 'status' }, h('span', {}, t(L, 'rcChecking'))))
-  if (r.openMs === null) return h('li', { class: 'relay-check card bad' }, h('h3', {}, host(url)), h('p', { class: 'bad-line' }, t(L, 'rcDown')))
+  if (r.openMs === null) return h('li', { class: 'relay-check card bad' }, h('h3', {}, host(url)), h('p', { class: 'bad-line' }, t(L, 'rcDown')),
+    p.onRemove && p.relays.length > 1 ? h('p', {}, h('button', { type: 'button', class: 'link', onClick: () => p.onRemove!(url) }, t(L, 'rcRemove'))) : null)
   const line = (ok: boolean | null, text: string) => h('li', { class: ok === null ? 'meta' : ok ? 'good-line' : 'bad-line' }, text)
   const w = r.write
   const lines = [
@@ -56,7 +63,16 @@ function card(p: RelayCheckProps, url: string): HTMLElement {
   return h('li', { class: problems(r).length ? 'relay-check card warn' : 'relay-check card' }, h('h3', {}, host(url)),
     about ? h('p', { class: 'meta' }, about) : h('p', { class: 'meta' }, t(L, 'rcNoInfo')),
     flags.length ? h('p', { class: 'meta rc-flags' }, flags.join(' · ')) : null,
-    h('ul', { class: 'rc-lines' }, ...lines.filter((x) => x !== null)))
+    h('ul', { class: 'rc-lines' }, ...lines.filter((x) => x !== null)), fix(p, url, r))
+}
+
+/** Under a relay that lacks some of the reader's notes: send them (they are already signed, nothing new is signed), and how it went. */
+function fix(p: RelayCheckProps, url: string, r: RelayReport): HTMLElement | null {
+  const s = p.sending?.get(url), L = p.lang
+  if (s?.state === 'sending') return h('p', { class: 'status loading', role: 'status' }, h('span', {}, t(L, 'rcSending')))
+  if (s?.state === 'done') return h('p', { class: s.ok === s.of ? 'good-line' : 'bad-line', role: 'status' }, t(L, 'rcSent', { ok: s.ok, of: s.of }))
+  if (!p.onSendMissing || !r.holds || r.holds.found >= r.holds.of) return null
+  return h('p', {}, h('button', { type: 'button', onClick: () => p.onSendMissing!(url) }, t(L, 'rcSendMissing', { n: r.holds.of - r.holds.found })))
 }
 
 export function renderRelayCheck(p: RelayCheckProps): HTMLElement {

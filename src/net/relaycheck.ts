@@ -17,6 +17,8 @@ export interface RelayReport {
   newestAge: number | null
   /** of the reader's recent notes asked for, how many it holds (null: not asked, or no answer) */
   holds: { found: number; of: number } | null
+  /** which of them (so the missing ones can be sent to it) */
+  held?: string[]
   write: WriteTest | null
 }
 
@@ -71,7 +73,7 @@ export function socketChecks(url: string, mine: string[], opts: { WS?: typeof We
       if (!Array.isArray(msg)) return
       const [type, sub] = msg as [unknown, unknown]
       if (type === 'EVENT' && sub === 'qn') { const e = msg[2] as { created_at?: unknown }; if (typeof e?.created_at === 'number') report.newestAge = Math.max(0, now() - e.created_at) }
-      else if (type === 'EVENT' && sub === 'qm') { const id = (msg[2] as { id?: unknown })?.id; if (typeof id === 'string' && mine.includes(id)) { found.add(id); report.holds = { found: found.size, of: mine.length } } }
+      else if (type === 'EVENT' && sub === 'qm') { const id = (msg[2] as { id?: unknown })?.id; if (typeof id === 'string' && mine.includes(id)) { found.add(id); report.holds = { found: found.size, of: mine.length }; report.held = [...found] } }
       else if ((type === 'EOSE' || type === 'CLOSED') && sub === 'qn') { send(['CLOSE', 'qn']); askMine() }
       else if ((type === 'EOSE' || type === 'CLOSED') && sub === 'qm') { if (type === 'CLOSED') report.holds = null; send(['CLOSE', 'qm']); writeTest() }
       else if (type === 'OK' && sub === testEvent.id) {
