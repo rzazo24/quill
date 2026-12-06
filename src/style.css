@@ -577,10 +577,3 @@ ul.zap-history li > .meta { flex: none; font-size: .8rem }
 /* following a #tag: the button on its search page, and the line of followed tags on top of the Tags feed */
 .tag-follow { display: grid; gap: 4px } .tag-follow button { justify-self: start } .tag-follow .meta { margin: 0 }
 .tags-line { margin: 0; overflow-wrap: anywhere }
-
-/* phones: the feeds' tabs and the filter line stay at the top of the list while reading; reading down slides them up out of the way, scrolling up
-   brings them back (the same move as the bottom capsule, the other way) */
-#app:not(.wide) main.view { --view-pad-top: 12px }
-@media (min-width: 760px) { #app:not(.wide) main.view { --view-pad-top: 20px } } /* the list's own top padding there */
-#app:not(.wide) main.view .feed-head { position: sticky; top: calc(-1 * var(--view-pad-top)); z-index: 4; margin: calc(-1 * var(--view-pad-top)) -2px 0; padding: var(--view-pad-top) 2px 4px; /* stuck over the list's top padding too, so no text shows above the tabs */ background: var(--bg); transition: transform .35s ease }
-#app.bars-hidden:not(.wide) main.view .feed-head { transform: translateY(calc(-100% - 14px)) }

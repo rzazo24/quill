@@ -800,7 +800,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
           if (route.name === 'following' && feedMode === 'follows' && items.length) saveFeedCache(items)
           if (route.name === 'following' && feedMode === 'tags') lookForSprayers(items)
           const pickCard = route.name === 'following' && feedMode === 'highlights' ? await pickCardEl() : route.name === 'following' && feedMode === 'tags' ? h('p', { class: 'meta tags-line' }, t(lang, 'tagsFollowing'), ...followedTags.flatMap((tg, i) => [i ? ' ' : '', h('a', { class: 'hashtag', href: `#/tag/${encodeURIComponent(tg)}` }, '#' + tg)])) : null
-          content = h('div', { class: 'stack' }, route.name === 'following' ? h('div', { class: 'feed-head' }, renderFeedMode(feedMode, changeFeedMode, view(), toggleSettings), tally(items).hidden ? renderSummary(tally(items), view()) : null) : null, pickCard, partialNote(items.length), route.name !== 'following' ? renderSummary(tally(items), view(), toggleSettings) : null, empty ?? renderList(items, view(), route.name === 'following' ? `feed:${feedMode}` : route.name))
+          content = h('div', { class: 'stack' }, route.name === 'following' ? renderFeedMode(feedMode, changeFeedMode, view(), toggleSettings) : null, pickCard, partialNote(items.length), route.name !== 'following' ? renderSummary(tally(items), view(), toggleSettings) : tally(items).hidden ? renderSummary(tally(items), view()) : null, empty ?? renderList(items, view(), route.name === 'following' ? `feed:${feedMode}` : route.name))
         }
       }
     } catch { content = route.name === 'note' ? h('p', { class: 'empty' }, t(lang, 'noNote')) : noAnswer() } // a list that failed to load: say so, with Try again (not "no such note")
@@ -859,7 +859,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
       const items = raw.items.filter((j) => j && j.event && j.verdict && typeof j.verdict.hidden === 'boolean' && (deps.verify ?? verifyEvent)({ ...j.event }))
       if (!items.length) return null
       for (const [k, n] of raw.names ?? []) if (typeof k === 'string' && typeof n === 'string' && !names.has(k)) names.set(k, n)
-      return h('div', { class: 'stack' }, h('div', { class: 'feed-head' }, renderFeedMode(feedMode, changeFeedMode, view(), toggleSettings), tally(items).hidden ? renderSummary(tally(items), view()) : null), renderList(items, view(), `feed:${feedMode}`))
+      return h('div', { class: 'stack' }, renderFeedMode(feedMode, changeFeedMode, view(), toggleSettings), tally(items).hidden ? renderSummary(tally(items), view()) : null, renderList(items, view(), `feed:${feedMode}`))
     } catch { return null }
   }
 
