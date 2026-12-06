@@ -50,6 +50,7 @@ import { ago, detectLang, problemText, setFestive, t, type Key, type Lang } from
 import { PAGE, POLL_KIND, type TranslationState, translationBox, renderRescue, type RescueState, renderArticle, renderContent, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
 import { reactionBar, renderSignArea, type Composer, type Flash, type FollowPanel, type Review } from './sign-ui.js'
 import { installHint, type Env } from './install.js'
+import { sprayersFrom } from '../core/spray.js'
 import { MAX_TAGS, parseTags, festiveOn, parseScheme, parseTheme, parseXmas, type Scheme, type ThemeChoice, type XmasChoice, parseAvatars, parseFeedMode, parseFont, parseLang, parseReposts, parseSettings, parseWords, safeGet, safeSet, type AvatarStyle, type FeedMode, type FontSize, type KV } from './store.js'
 import { addRelay, parseRelays, removeRelay } from '../net/relays.js'
 import { listState, loadPublishedRelays, relayListTemplate } from '../data/relaylist.js'
@@ -97,7 +98,7 @@ export interface Deps {
 type Route = { name: 'following' } | { name: 'search' } | { name: 'saved' } | { name: 'pick' } | { name: 'article'; naddr: string; pubkey: string; identifier: string; relays: string[] } | { name: 'mentions' } | { name: 'me' } | { name: 'settings'; focus?: 'filter' | 'relays' } | { name: 'help' } | { name: 'user'; pubkey: string } | { name: 'people'; list: 'following' | 'followers' } | { name: 'note'; id: string; from?: string }
 /** Someone with no account who opens a link to a note: they read that one public note and its replies, exactly as they are. No follows, no mutes, no rule that hides anything. */
 const GUEST_CONTEXT: Context = { me: '', follows: new Set(), muted: new Set(), mutedWords: [], graph: { loaded: false, distance: () => null } }
-const GUEST_SETTINGS: Settings = { rules: { repeatedText: false, burst: false, linkOnly: false, mentionFlood: false, notText: false, outsideNetwork: false }, maxDistance: 2, burstEvents: 5 }
+const GUEST_SETTINGS: Settings = { rules: { repeatedText: false, sameToMany: false, burst: false, linkOnly: false, mentionFlood: false, notText: false, outsideNetwork: false }, maxDistance: 2, burstEvents: 5 }
 
 export function parseRoute(hash: string): Route {
   const m = /^#\/note\/([^?]+)(?:\?from=([^&]*))?$/i.exec(hash)
@@ -425,7 +426,27 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   const retranslate = (e: NostrEvent) => { for (const body of root.querySelectorAll(`article.note[data-id="${e.id}"] .body`)) { const old = body.nextElementSibling?.classList.contains('translation') ? body.nextElementSibling : null; const box = translationBox(e, view()); if (old && box) old.replaceWith(box); else if (old) old.remove(); else if (box) body.after(box) } }
   const rebar = (e: NostrEvent) => { for (const old of root.querySelectorAll(`article.note[data-id="${e.id}"] .actions`)) old.replaceWith(barFor(e)) }
   const view = (): View => ({ pages: listPages, lang, names, photoServersOf, actions: signer ? actions : undefined, nowMs: deps.nowMs?.(), avatars: avatarStyle, followedTags, halloween: halloween(), christmas: christmas(), reach: (id: string) => reachMap.get(id), wantReach, ...(aiCfg ? { translate: (e: NostrEvent, a?: 'go' | 'cancel' | 'hide') => void translateNote(e, a), translation: (id: string) => translations.get(id) } : {}), ...(deps.avatarProxy ? { emoji: (u: string) => `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=48` } : {}), picture: (pk: string, px: number) => { const u = realAvatars && (pk === me || !!session?.follows.has(pk)) ? pictures.get(pk) : undefined; return u && deps.avatarProxy ? `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=${px}` : u }, zapsOf: (id: string) => { const z = zapMap.get(id); if (z === undefined) wantZaps(id); return z ?? undefined }, quoted: (id: string) => quotedMap.get(id), wantQuote, suggestPeople: (word: string) => (session ? matchPeople(names, word, ctx(), 50).filter((p) => fold(p.name).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(fold(word)))).slice(0, 5) : []), articleTitle: (pk: string, d: string) => (articleTitles.has(`${pk}:${d}`) ? articleTitles.get(`${pk}:${d}`) ?? null : undefined), wantArticle, ...(me ? { saved: { has: (id: string) => savedNotes().some((x) => x.event.id === id), toggle: toggleSaved } } : {}), seen: rememberNotes, interests, deleted: deletedIds(), ...(me ? { self: me } : {}), ...(signer?.state === 'connected' && me ? { mute: (pk: string) => { if (pk !== me) void startFollow(pk, session?.muted.has(pk) ? 'unmute' : 'mute') }, isMuted: (pk: string) => !!session?.muted.has(pk), deleteNote: (e: NostrEvent) => { if (e.pubkey === me && e.kind === 1) { deleteConfirm = e; draw() } } } : {}), autoImages: (pk: string) => autoImages && !!session?.follows.has(pk), copy: (x) => deps.copy?.(x), hints: relays.slice(0, 2), ...(markFrom !== null ? { isNew: (e: NostrEvent) => e.created_at > markFrom! } : {}) })
-  const ctx = () => contextOf(session!, { mutedWords: words, mutedKeys: [] })
+  // "Same reply to many people": the recent notes of accounts that reply or mention the reader (or come through a followed #tag), looked at once each
+  const sameToMany = new Map<string, number>(), sprayLooked = new Set<string>()
+  let sprayBusy = false
+  function lookForSprayers(items: Judged[]): void {
+    if (!session || !settings.rules.sameToMany || sprayBusy) return
+    const who = [...new Set(items.filter((j) => !j.verdict.hidden && j.event.pubkey !== me && !session!.follows.has(j.event.pubkey)).map((j) => j.event.pubkey))].filter((k) => !sprayLooked.has(k)).slice(0, 40)
+    if (!who.length) return
+    for (const k of who) sprayLooked.add(k)
+    sprayBusy = true
+    const route = deps.location.hash
+    void (async () => {
+      let found = new Map<string, number>()
+      try { found = sprayersFrom(await fetcher.query({ kinds: [1], authors: who, limit: Math.min(600, who.length * 20) })) } catch { /* nothing learnt */ }
+      sprayBusy = false
+      const fresh = [...found].filter(([k]) => who.includes(k) && !sameToMany.has(k))
+      if (!fresh.length) return
+      for (const [k, n] of fresh) sameToMany.set(k, n)
+      if (deps.location.hash === route) { pageCache.clear(); void (wide() ? load('all') : load('route')) } // judged again, quietly: those notes fold, with the reason
+    })()
+  }
+  const ctx = () => ({ ...contextOf(session!, { mutedWords: words, mutedKeys: [] }), sameToMany })
   const who = () => (signer?.pubkey ? nameOf(view(), signer.pubkey) : '')
 
   // Loading what the reader's account needs (follows, mutes, what they already did, their published relay list) takes a few round trips, and several loads can
@@ -735,7 +756,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
         const [th, source] = await Promise.all([loadThread(fetcher, route.id, ctx(), settings, readOutbox ? { mine: relays } : undefined), route.from ? loadNote(fetcher, route.from, ctx(), settings).catch(() => null) : Promise.resolve(null)])
         if (!alive()) return null
         if (!th) content = h('div', { class: 'stack' }, sourceCard(source), h('p', { class: 'empty' }, t(lang, 'noNote')))
-        else { await nameThem([...(th.root ? [th.root] : []), ...flat(th.replies), ...(source ? [source] : [])]); content = threadView(th, source) }
+        else { await nameThem([...(th.root ? [th.root] : []), ...flat(th.replies), ...(source ? [source] : [])]); lookForSprayers(flat(th.replies)); content = threadView(th, source) }
       } else if (route.name === 'people') {
         if (route.list === 'followers' && loadKnown() === null && followersSeen.size === 0) await poll() // never looked yet: learn who follows you first
         if (!alive()) return null
@@ -766,6 +787,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
         if (act) {
           if (markFrom === null) markFrom = seenAt ?? nowSec() // first ever visit: nothing is "new"
           const fresh = countNew(act, markFrom, followersMark!)
+          lookForSprayers(items)
           markSeen(); saveKnown(mergeKnown(baseline!, act), fresher, act.listedAt)
           const block = renderReactionGroups(groupReactions(act, markFrom), view())
           const line = fresh.shown || fresh.hidden ? h('p', { class: 'meta new-line', role: 'status' }, [fresh.shown ? t(lang, 'newItems', { n: fresh.shown }) : '', fresh.hidden ? t(lang, 'newHidden', { n: fresh.hidden }) : ''].filter(Boolean).join(' · ')) : null
@@ -776,6 +798,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
           const network = route.name === 'following' && feedMode === 'network'
           const empty = unanswered(items.length) ? noAnswer() : network && !items.length ? h('p', { class: 'empty' }, t(lang, session!.graphInfo.answered === 0 ? 'networkNotLoaded' : 'networkEmpty')) : route.name === 'following' && feedMode === 'tags' && !items.length ? h('p', { class: 'empty' }, t(lang, 'tagsEmpty')) : route.name === 'following' && feedMode === 'popular' && !items.length ? h('p', { class: 'empty' }, t(lang, 'popularEmpty')) : route.name === 'following' && feedMode === 'highlights' && !items.length ? h('p', { class: 'empty' }, t(lang, 'highlightsEmpty')) : null
           if (route.name === 'following' && feedMode === 'follows' && items.length) saveFeedCache(items)
+          if (route.name === 'following' && feedMode === 'tags') lookForSprayers(items)
           const pickCard = route.name === 'following' && feedMode === 'highlights' ? await pickCardEl() : route.name === 'following' && feedMode === 'tags' ? h('p', { class: 'meta tags-line' }, t(lang, 'tagsFollowing'), ...followedTags.flatMap((tg, i) => [i ? ' ' : '', h('a', { class: 'hashtag', href: `#/tag/${encodeURIComponent(tg)}` }, '#' + tg)])) : null
           content = h('div', { class: 'stack' }, route.name === 'following' ? renderFeedMode(feedMode, changeFeedMode, view(), toggleSettings) : null, pickCard, partialNote(items.length), route.name !== 'following' ? renderSummary(tally(items), view(), toggleSettings) : tally(items).hidden ? renderSummary(tally(items), view()) : null, empty ?? renderList(items, view(), route.name === 'following' ? `feed:${feedMode}` : route.name))
         }

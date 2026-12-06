@@ -28,6 +28,7 @@ Tap a name, an avatar or an @mention to open that account: its profile as text (
 
 • Muted account or word: you muted it. Applies to everybody.
 • Repeated text: most of an account's notes are a text that other accounts also post (3 or more words, or a link).
+• Same reply to many people: for accounts you do not follow that reply to you, mention you, show up in a thread or come through a followed #tag, Quill looks once at their recent notes; one that sent the same text, or a link to the same page, to 3 or more different people in 3 or more notes is folded, with how many. The same picture or video does not count.
 • Burst: 5 or more notes in one minute.
 • Link only: 3 or more notes, almost all with links.
 • Made of mentions: a note with 5 or more mentions and almost no text, or 20 or more mentions whatever the text (used to flood someone's notifications).
@@ -122,6 +123,7 @@ Toca un nombre, un avatar o una @mención para abrir esa cuenta: su perfil como 
 
 • Cuenta o palabra silenciada: la silenciaste tú. Vale para todo el mundo.
 • Texto repetido: la mayoría de las notas de una cuenta son un texto que también publican otras cuentas (3 o más palabras, o un enlace).
+• La misma respuesta a mucha gente: de las cuentas que no sigues y te responden, te mencionan, aparecen en un hilo o llegan por una #etiqueta seguida, Quill mira una vez sus notas recientes; una que mandó el mismo texto, o un enlace a la misma página, a 3 o más personas distintas en 3 o más notas se pliega, diciendo a cuántas. La misma imagen o vídeo no cuenta.
 • Ráfaga: 5 o más notas en un minuto.
 • Solo enlaces: 3 o más notas, casi todas con enlaces.
 • Hecha de menciones: una nota con 5 o más menciones y casi nada de texto, o con 20 o más menciones tenga el texto que tenga (sirve para inundar las notificaciones de alguien).

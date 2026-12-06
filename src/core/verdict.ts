@@ -8,7 +8,7 @@
 import type { Event } from 'nostr-tools'
 import { burstOf, hasLink, isDistinctive, normalizeText } from './text.js'
 
-export type RuleId = 'own' | 'followed' | 'muted-author' | 'muted-word' | 'repeated-text' | 'burst' | 'link-only' | 'mention-flood' | 'not-text' | 'outside-network' | 'default'
+export type RuleId = 'own' | 'followed' | 'muted-author' | 'muted-word' | 'repeated-text' | 'same-to-many' | 'burst' | 'link-only' | 'mention-flood' | 'not-text' | 'outside-network' | 'default'
 
 export interface Verdict {
   hidden: boolean
@@ -18,7 +18,7 @@ export interface Verdict {
 }
 
 export interface Settings {
-  rules: { repeatedText: boolean; burst: boolean; linkOnly: boolean; mentionFlood: boolean; notText: boolean; outsideNetwork: boolean }
+  rules: { repeatedText: boolean; sameToMany: boolean; burst: boolean; linkOnly: boolean; mentionFlood: boolean; notText: boolean; outsideNetwork: boolean }
   /** Hops in the follow graph that still count as inside your network: 1 = people you follow, 2 = and the people they follow. */
   maxDistance: number
   /** Events by one key within 60 s that count as a burst. */
@@ -26,7 +26,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  rules: { repeatedText: true, burst: true, linkOnly: true, mentionFlood: true, notText: true, outsideNetwork: true },
+  rules: { repeatedText: true, sameToMany: true, burst: true, linkOnly: true, mentionFlood: true, notText: true, outsideNetwork: true },
   maxDistance: 2,
   burstEvents: 5,
 }
@@ -44,6 +44,8 @@ export interface Context {
   muted: ReadonlySet<string>
   mutedWords: readonly string[]
   graph: Graph
+  /** Accounts whose own recent notes sent one same text or link to this many different people (core/spray.ts), once they have been looked at. */
+  sameToMany?: ReadonlyMap<string, number>
 }
 
 /** What the batch of events shows about each key, computed once and shared by all verdicts. */
@@ -135,6 +137,8 @@ export function judge(e: Event, ctx: Context, signals: Signals, settings: Settin
     const s = signals.sharedText.get(e.pubkey)
     if (s && s.total >= 2 && s.shared / s.total >= 0.5) return hidden('repeated-text', { shared: s.shared, total: s.total })
   }
+  const many = rules.sameToMany ? ctx.sameToMany?.get(e.pubkey) : undefined
+  if (many) return hidden('same-to-many', { people: many })
   const b = signals.bursts.get(e.pubkey)
   if (rules.burst && b && b.events >= settings.burstEvents) return hidden('burst', { events: b.events, seconds: b.seconds })
   const l = signals.links.get(e.pubkey)
