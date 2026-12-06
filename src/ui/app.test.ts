@@ -1857,3 +1857,14 @@ describe('the same reply to many people', () => {
     expect(folded).toBeTruthy(); expect(folded!.textContent).toContain('This account sent the same text or link to 4 different people.')
   })
 })
+
+describe('tapping the open tab again', () => {
+  it('reloads that list and goes back to its top, with the bars showing', async () => {
+    const a = boot({ stored: { me } }); await tick(200)
+    const main = () => a.root.querySelector('main.view') as HTMLElement
+    main().scrollTop = 900; a.root.classList.add('bars-hidden')
+    const before = a.calls.n
+    ;(a.root.querySelector('.tabbar a[data-tab="following"]') as HTMLAnchorElement).click(); await tick(300)
+    expect(a.calls.n).toBeGreaterThan(before); expect(main().scrollTop).toBe(0); expect(a.root.classList.contains('bars-hidden')).toBe(false)
+  })
+})
