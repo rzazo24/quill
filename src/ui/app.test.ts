@@ -1796,3 +1796,13 @@ describe('checking my relays', () => {
     expect(a.root.querySelector('.rc-summary')!.textContent).toBe('2 relays · 2 answer · 1 take writes. 1 with something to look at.')
   })
 })
+
+describe('the top of the feed', () => {
+  it('is one row of tabs with a filter icon; "Nothing hidden" is left out, and the icon opens the filter settings', async () => {
+    const a = boot({ stored: { me } }); await tick(200)
+    expect(a.root.querySelector('.feedmode-row .seg.feedmode')).not.toBeNull()
+    expect(a.text()).not.toContain('Nothing hidden')
+    ;(a.root.querySelector('.feedmode-row .filter-btn') as HTMLButtonElement).click(); await tick(80)
+    expect(a.root.querySelector('.settings')).not.toBeNull()
+  })
+})

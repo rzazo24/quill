@@ -774,7 +774,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
           const empty = unanswered(items.length) ? noAnswer() : network && !items.length ? h('p', { class: 'empty' }, t(lang, session!.graphInfo.answered === 0 ? 'networkNotLoaded' : 'networkEmpty')) : route.name === 'following' && feedMode === 'popular' && !items.length ? h('p', { class: 'empty' }, t(lang, 'popularEmpty')) : route.name === 'following' && feedMode === 'highlights' && !items.length ? h('p', { class: 'empty' }, t(lang, 'highlightsEmpty')) : null
           if (route.name === 'following' && feedMode === 'follows' && items.length) saveFeedCache(items)
           const pickCard = route.name === 'following' && feedMode === 'highlights' ? await pickCardEl() : null
-          content = h('div', { class: 'stack' }, route.name === 'following' ? renderFeedMode(feedMode, changeFeedMode, view()) : null, pickCard, partialNote(items.length), renderSummary(tally(items), view(), toggleSettings), empty ?? renderList(items, view(), route.name === 'following' ? `feed:${feedMode}` : route.name))
+          content = h('div', { class: 'stack' }, route.name === 'following' ? renderFeedMode(feedMode, changeFeedMode, view(), toggleSettings) : null, pickCard, partialNote(items.length), route.name !== 'following' ? renderSummary(tally(items), view(), toggleSettings) : tally(items).hidden ? renderSummary(tally(items), view()) : null, empty ?? renderList(items, view(), route.name === 'following' ? `feed:${feedMode}` : route.name))
         }
       }
     } catch { content = route.name === 'note' ? h('p', { class: 'empty' }, t(lang, 'noNote')) : noAnswer() } // a list that failed to load: say so, with Try again (not "no such note")
@@ -833,7 +833,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
       const items = raw.items.filter((j) => j && j.event && j.verdict && typeof j.verdict.hidden === 'boolean' && (deps.verify ?? verifyEvent)({ ...j.event }))
       if (!items.length) return null
       for (const [k, n] of raw.names ?? []) if (typeof k === 'string' && typeof n === 'string' && !names.has(k)) names.set(k, n)
-      return h('div', { class: 'stack' }, renderFeedMode(feedMode, changeFeedMode, view()), renderSummary(tally(items), view(), toggleSettings), renderList(items, view(), `feed:${feedMode}`))
+      return h('div', { class: 'stack' }, renderFeedMode(feedMode, changeFeedMode, view(), toggleSettings), tally(items).hidden ? renderSummary(tally(items), view()) : null, renderList(items, view(), `feed:${feedMode}`))
     } catch { return null }
   }
 

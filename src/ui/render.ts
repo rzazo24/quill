@@ -408,13 +408,14 @@ export function renderTree(nodes: ThreadNode[], v: View, depth = 0): HTMLElement
 }
 
 /** "23 shown · 9 hidden" and what hid them, as the line above every list. */
-export function renderSummary(tally: { shown: number; hidden: number; byRule: Partial<Record<RuleId, number>> }, v: View, onSettings: () => void): HTMLElement {
+/** Without `onSettings` there is no button (the Following page has the filter icon next to its tabs). */
+export function renderSummary(tally: { shown: number; hidden: number; byRule: Partial<Record<RuleId, number>> }, v: View, onSettings?: () => void): HTMLElement {
   const parts = Object.entries(tally.byRule).map(([rule, n]) => `${n} ${tallyLabel(v.lang, rule as RuleId)}`)
   return h('div', { class: 'summary', role: 'status' },
     h('span', { class: 'counts' },
       h('strong', {}, tally.hidden ? t(v.lang, 'hiddenSummary', { shown: tally.shown, hidden: tally.hidden }) : t(v.lang, 'hiddenNothing')),
       parts.length ? h('span', { class: 'parts' }, ` — ${parts.join(', ')}`) : null),
-    h('button', { type: 'button', class: 'link', onClick: onSettings }, t(v.lang, 'filterSettings')),
+    onSettings ? h('button', { type: 'button', class: 'link', onClick: onSettings }, t(v.lang, 'filterSettings')) : null,
   )
 }
 
@@ -555,10 +556,11 @@ export function renderPeople(people: Person[], v: View, o: { title: string; coun
 }
 
 /** Following can show the people you follow or the wider network; two buttons, the open one is lit. */
-export function renderFeedMode(mode: FeedMode, onChange: (m: FeedMode) => void, v: View): HTMLElement {
-  // the box measures the room it has (a phone, or a narrow column on a wide screen): four in a row when they fit, two by two when they do not
-  return h('div', { class: 'feedmode-box' }, h('div', { class: 'seg feedmode', role: 'group', 'aria-label': t(v.lang, 'feedModeTitle') }, ...(['follows', 'network', 'popular', 'highlights'] as const).map((m) =>
-    h('button', { type: 'button', 'aria-pressed': String(mode === m), onClick: () => { if (mode !== m) onChange(m) } }, t(v.lang, `feedMode_${m}` as Parameters<typeof t>[1])))))
+/** The four feeds as one row of tabs (it slides sideways when a phone is too narrow), and the filter's settings as a small icon at its end. */
+export function renderFeedMode(mode: FeedMode, onChange: (m: FeedMode) => void, v: View, onFilter?: () => void): HTMLElement {
+  return h('div', { class: 'feedmode-row' }, h('div', { class: 'seg feedmode', role: 'group', 'aria-label': t(v.lang, 'feedModeTitle') }, ...(['follows', 'network', 'popular', 'highlights'] as const).map((m) =>
+    h('button', { type: 'button', 'aria-pressed': String(mode === m), onClick: () => { if (mode !== m) onChange(m) } }, t(v.lang, `feedMode_${m}` as Parameters<typeof t>[1])))),
+    onFilter ? h('button', { type: 'button', class: 'icon filter-btn', 'aria-label': t(v.lang, 'filterSettings'), title: t(v.lang, 'filterSettings'), onClick: onFilter }, icon('filter', 18)) : null)
 }
 
 /** The Help page: sections that fold, built from text only. What is open is kept by the caller, because the page is rebuilt on every redraw. */
