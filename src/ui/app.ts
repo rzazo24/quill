@@ -1417,7 +1417,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
           if (extra.length) { const more = await publisher.publish(result.event, extra).catch(() => ({})); result = { ...result, outcomes: { ...result.outcomes, ...more } } }
         }
         step = null; fetcher.clear()
-        if (result && delivery) { delivery.track(result.event, result.outcomes); setTimeout(() => void delivery.tick(), DELAYS[0]! + 1000) }
+        if (result && delivery) { delivery.track(result.event, result.outcomes); setTimeout(() => void tickDelivery(), DELAYS[0]! + 1000) }
         const shown = result
         if (shown && !failedRelays(shown.outcomes).length) setTimeout(() => { if (result === shown) { result = null; draw() } }, 5000) // all went well: the card goes by itself
         return true
@@ -1684,6 +1684,21 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     }
     draw()
   }
+  /** A look by the delivery checker; if the result card is still open, the relays that got the event since are shown as done (and an all-done card goes by itself). */
+  async function tickDelivery(): Promise<void> {
+    if (!delivery) return
+    await delivery.tick().catch(() => undefined)
+    const r = result
+    if (!r) return
+    const failed = failedRelays(r.outcomes)
+    if (!failed.length) return
+    const still = new Set(delivery.pending().find((p) => p.event.id === r.event.id)?.relays ?? [])
+    const landed = failed.filter((u) => !still.has(u))
+    if (!landed.length || result !== r) return
+    const now = { event: r.event, outcomes: { ...r.outcomes, ...Object.fromEntries(landed.map((u) => [u, 'ok'])) } }
+    result = now; draw()
+    if (!failedRelays(now.outcomes).length) setTimeout(() => { if (result === now) { result = null; draw() } }, 5000)
+  }
   async function retry(): Promise<void> {
     if (!result || !publisher || busy) return
     busy = true; step = 'sending'; draw()
@@ -1882,7 +1897,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
       disconnect: () => { confirmingDisconnect = false; void signer.disconnect(); composer = review = result = null; flash = null; draw() }, copy: (x) => { deps.copy?.(x); say('info', t(lang, 'copied')); draw() },
       edit: (x) => { if (composer) { composer.text = x; writeDraft(draftKey(composer), x) } }, discardDraft: () => { if (composer) { writeDraft(draftKey(composer), null); composer = { ...composer, text: '', restored: false }; draw(); root.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus() } }, review: doReview, publish: () => void publish(), back: () => { review = null; draw() }, cancelComposer: () => { if (composer?.text.trim()) say('info', t(lang, 'draftKept')); composer = null; review = null; draw() },
       translateDraft: (to) => void translateDraft(to), undoTranslate,
-      retry: () => void retry(), dismissResult: () => { result = null; draw() }, startNote, cancelSigning: () => signing?.abort(),
+      retry: () => void retry(), dismissResult: () => { result = null; draw() }, autoRetries: !!delivery, startNote, cancelSigning: () => signing?.abort(),
       editBunker: (x) => { bunkerText = x }, setLinkOpen: (o) => { linkOpen = o },
       addPhoto: (f: File) => void addPhoto(f),
       zapPick: (n) => { if (zapFlow) { zapFlow = { ...zapFlow, sats: n, stage: 'choose' }; draw() } }, zapCustom: (n) => { if (zapFlow) zapFlow = { ...zapFlow, sats: n } }, zapComment: (x) => { if (zapFlow) zapFlow = { ...zapFlow, comment: x.slice(0, MAX_ZAP_COMMENT) } },
@@ -1974,12 +1989,12 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
   // Coming back to the app after a while (an installed app stays alive in the background): show fresh notes, not what was there hours ago.
   // back from the background: a phone may have cut the relay connections meanwhile, so fresh ones, and a look at what is new right away
   deps.onVisible?.((awayMs) => {
-    void checkUpdate(); void delivery?.tick()
+    void checkUpdate(); void tickDelivery()
     if (awayMs > 20_000) { fetcher.reconnect(); void checkLocked() }
     if (me && !busy && (deps.nowMs?.() ?? Date.now()) - lastLoadAt > 120_000) refresh(); else if (!busy && awayMs > 20_000) void poll().then(checkNewNotes)
   })
-  deps.onTick?.(() => { void checkUpdate(); void delivery?.tick() })
-  void delivery?.tick() // what was left from the last visit
+  deps.onTick?.(() => { void checkUpdate(); void tickDelivery() })
+  void tickDelivery() // what was left from the last visit
   deps.onPoll?.(() => { if (!busy) void poll().then(checkNewNotes) })
   void checkUpdate()
   draw()

@@ -68,7 +68,7 @@ export interface SignUiState {
 
 export interface SignUiHandlers {
   openConnect(): void; cancelConnect(): void; bunker(text: string): void; dismissFlash(): void; confirmFollow(): void; acceptList(): void; cancelFollow(): void; confirmShare(): void; confirmDelete(): void; cancelDelete(): void; startQuote(): void; cancelShare(): void; askDisconnect(): void; cancelDisconnect(): void; disconnect(): void; copy(text: string): void
-  edit(text: string): void; discardDraft(): void; review(): void; publish(): void; back(): void; translateDraft?(to: 'en' | 'es'): void; undoTranslate?(): void; cancelComposer(): void; retry(): void; dismissResult(): void
+  edit(text: string): void; discardDraft(): void; review(): void; publish(): void; back(): void; translateDraft?(to: 'en' | 'es'): void; undoTranslate?(): void; cancelComposer(): void; retry(): void; dismissResult(): void; /** Quill resends by itself to relays that failed (net/delivery.ts): the result says so */ autoRetries?: boolean
   startNote(): void; cancelSigning(): void; startLink(): void; useExtension?(): void; pasteBunker(): void; editBunker(text: string): void; setLinkOpen(open: boolean): void
   addPhoto?(file: File): void
   zapPick?(sats: number): void; zapCustom?(sats: number): void; zapComment?(text: string): void; confirmZap?(): void; cancelZap?(): void
@@ -304,6 +304,7 @@ function renderResult(r: Published, relays: string[], hd: SignUiHandlers, v: Vie
     // all went well: one line, the relays folded away (and it goes on its own); something failed: the list is open, with what each relay said
     (() => { const list = h('ul', {}, ...relays.map((url) => h('li', {}, `${r.outcomes[url] === 'ok' ? '✓' : '✗'} ${url.replace(/^wss:\/\//, '')}`, r.outcomes[url] === 'ok' ? null : ` — ${r.outcomes[url] ?? ''}`)))
       return failed.length ? list : h('details', { class: 'result-relays' }, h('summary', {}, t(v.lang, 'showRelays')), list) })(),
+    failed.length && hd.autoRetries ? h('p', { class: 'meta auto-retry' }, t(v.lang, 'retryAuto', { relays: failed.map((u) => u.replace(/^wss:\/\//, '')).join(', ') })) : null,
     failed.length ? h('p', { class: 'buttons' }, h('button', { type: 'button', onClick: hd.retry }, t(v.lang, 'retryFailed'))) : null,
   )
 }

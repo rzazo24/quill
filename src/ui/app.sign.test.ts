@@ -323,6 +323,7 @@ describe('writing a reply', () => {
     await tick(100); await connectClave(a, sg)
     ;(a.root.querySelector('button[aria-label="React 👍"]') as HTMLElement).click(); await tick(80)
     expect(a.text()).toContain('Published to 1 of 2 relays'); expect(a.text()).toContain('no answer from the relay')
+    expect(a.text()).toContain('Quill will try again by itself over the next day: r2.example. You can close this.')
     await click(a.root, 'Retry the failed relays'); await tick(40)
     expect(a.pub.sent).toHaveLength(2); expect(a.pub.sent[1]!.only).toEqual(['wss://r2.example']); expect(a.pub.sent[1]!.event.id).toBe(a.pub.sent[0]!.event.id)
     expect(sg.log.filter((l) => l.startsWith('sign'))).toHaveLength(1); expect(a.text()).toContain('Published to 2 of 2 relays')
