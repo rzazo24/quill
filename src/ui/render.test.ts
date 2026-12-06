@@ -53,23 +53,16 @@ describe('references', () => {
   })
 })
 
-describe('the thread button looks the same everywhere', () => {
-  const chipOf = (el: Element) => el.querySelector('a.thread-link')!
-  it('the header chip and the chip for a quoted note are the same component (same markup and icon) but not the same words, so the two are never confused', () => {
+describe('a note card', () => {
+  it('the quoted-note button keeps its look; the header is [name and time][…], with no thread button: a tap on the note opens its thread', () => {
     const quoting = renderJudged(shown(ev(pk('a'), `see nostr:${nip19.noteEncode('e'.repeat(64))}`)), v)
-    const headerChip = quoting.querySelector('header a.thread-link')!, inlineChip = quoting.querySelector('.body a.thread-link')!
-    expect(headerChip).not.toBeNull(); expect(inlineChip).not.toBeNull()
-    const strip = (c: Element) => c.outerHTML.replace(/href="[^"]*"/, 'href=""').replace(/(<\/svg>).*(<\/a>)/, '$1$2')
-    expect(strip(inlineChip)).toBe(strip(headerChip))
-    expect(headerChip.querySelector('svg.icon path')).not.toBeNull(); expect(headerChip.textContent).toBe('Thread'); expect(inlineChip.textContent).toBe('Quoted note')
-    expect(quoting.textContent).not.toContain('↪') // no text arrow standing in for an icon
+    expect(quoting.querySelector('header a.thread-link')).toBeNull(); expect(quoting.querySelector('.body a.thread-link')!.textContent).toBe('Quoted note')
+    expect(quoting.querySelector('header.tappable')).not.toBeNull(); expect(quoting.querySelector('.body.tappable')).not.toBeNull()
   })
-  it('in a card the header is always [name and time][thread button], however long the name, and the name is never cut', () => {
+  it('the header is always [name and time][menu], however long the name, and the name is never cut', () => {
     for (const name of ['Ana', 'A very long display name that would never fit on one line of a phone']) {
       const el = renderJudged(shown(ev(pk('c'), 'hi')), { ...v, names: new Map([[pk('c'), name]]) })
-      expect(el.querySelector('header .head-end > a.thread-link'), name).not.toBeNull()
-      const kids = [...el.querySelector('header')!.children].map((c) => c.tagName.toLowerCase() + (c.classList.contains('thread-link') ? '.thread-link' : ''))
-      expect(kids, name).toEqual(['span', 'span'])
+      expect([...el.querySelector('header')!.children].map((c) => c.tagName.toLowerCase()), name).toEqual(['span', 'span'])
       expect(el.querySelector('header .byline strong')!.textContent).toBe(name); expect(el.querySelector('header .byline time')).not.toBeNull()
     }
   })

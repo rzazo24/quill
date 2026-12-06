@@ -26,9 +26,10 @@ describe('i18n', () => {
   it('relative time', () => {
     const now = 1_700_000_000_000
     expect(ago('en', now / 1000 - 5, now)).toBe('now')
-    expect(ago('en', now / 1000 - 600, now)).toMatch(/10/)
-    expect(ago('en', now / 1000 - 3600 * 5, now)).toMatch(/5/)
-    expect(ago('en', now / 1000 - 86400 * 90, now)).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(ago('en', now / 1000 - 600, now)).toBe('10m'); expect(ago('es', now / 1000 - 600, now)).toBe('10m') // short, no "ago" / "hace"
+    expect(ago('en', now / 1000 - 3600 * 5, now)).toBe('5h'); expect(ago('en', now / 1000 - 86400 * 3, now)).toBe('3d')
+    expect(ago('en', now / 1000 - 86400 * 10, now)).toBe('4 Nov'); expect(ago('es', now / 1000 - 86400 * 10, now)).toBe('4 nov') // a week or more: the date
+    expect(ago('en', now / 1000 - 86400 * 400, now)).toMatch(/2022$/) // another year: with it
     expect(ago('en', now / 1000 + 100, now)).toBe('now') // a clock in the future is not a negative age
   })
   it('detects Spanish', () => {

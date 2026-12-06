@@ -350,12 +350,12 @@ function card(j: Judged, v: View, extra: Child[] = []): HTMLElement {
       j.talkedBy?.length ? h('p', { class: 'reposted' }, icon('thread', 14), j.talkedBy.length > 1 ? t(v.lang, 'talkedByMany', { who: nameOf(v, j.talkedBy[0]!), n: j.talkedBy.length - 1 }) : t(v.lang, 'talkedByOne', { who: nameOf(v, j.talkedBy[0]!) })) : null,
       j.pickedBy?.length ? h('p', { class: 'reposted' }, icon('people', 14), j.pickedBy.length > 1 ? t(v.lang, 'pickedByMany', { who: nameOf(v, j.pickedBy[0]!), n: j.pickedBy.length - 1 }) : t(v.lang, 'pickedByOne', { who: nameOf(v, j.pickedBy[0]!) })) : null,
       j.repostedBy?.length ? h('p', { class: 'reposted' }, icon('repost', 14), j.repostedBy.length > 1 ? t(v.lang, 'repostedMany', { who: nameOf(v, j.repostedBy[0]!), n: j.repostedBy.length - 1 }) : t(v.lang, 'repostedOne', { who: nameOf(v, j.repostedBy[0]!) }), j.repostedAt ? h('span', { class: 'meta' }, ` · ${ago(v.lang, j.repostedAt, v.nowMs)}`) : null) : null, // the feed is in the order of the reposts: their time shows why an older note is up here
-      h('header', {},
-        // name and time run together and may wrap onto two lines; the thread button stays at the top right, always
+      h('header', { class: 'tappable', onclick: (e: Event) => openThread(e, event.id) },
+        // name and time run together and may wrap onto two lines; the "…" menu stays at the top right. A tap on the note (not on a link) opens its thread
         h('span', { class: 'byline' },
           isKey(event.pubkey) ? h('a', { class: 'name-link', href: userHref(event.pubkey) }, h('strong', {}, nameOf(v, event.pubkey))) : h('strong', {}, nameOf(v, event.pubkey)), ' ',
           h('time', { datetime: new Date(event.created_at * 1000).toISOString() }, ago(v.lang, event.created_at, v.nowMs))),
-        h('span', { class: 'head-end' }, threadChip(`#/note/${event.id}`, v), moreMenu(event, v)),
+        h('span', { class: 'head-end' }, moreMenu(event, v)),
       ),
       h('div', { class: 'body tappable', onclick: (e: Event) => openThread(e, event.id) }, renderContent(event.content, v, event.id, [event.pubkey, ...(j.repostedBy ?? [])], { author: event.pubkey, tags: event.tags })),
       translationBox(event, v),

@@ -254,11 +254,12 @@ export const otherKind = (lang: Lang, kind: number): string => t(lang, 'otherKin
 export function ago(lang: Lang, unix: number, nowMs = Date.now()): string {
   const s = Math.max(0, Math.round(nowMs / 1000 - unix))
   if (s < 45) return t(lang, 'now')
-  const rtf = new Intl.RelativeTimeFormat(lang, { numeric: 'auto', style: 'narrow' })
-  if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute')
-  if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour')
-  if (s < 86400 * 30) return rtf.format(-Math.round(s / 86400), 'day')
-  return new Date(unix * 1000).toISOString().slice(0, 10)
+  // short, without "ago": 5m, 3h, 2d; from a week on, the date (with the year when it is not this one)
+  if (s < 3600) return `${Math.round(s / 60)}m`
+  if (s < 86400) return `${Math.round(s / 3600)}h`
+  if (s < 86400 * 7) return `${Math.round(s / 86400)}d`
+  const d = new Date(unix * 1000), sameYear = d.getFullYear() === new Date(nowMs).getFullYear()
+  return d.toLocaleDateString(lang === 'es' ? 'es-ES' : 'en-GB', { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) })
 }
 
 export function detectLang(languages: readonly string[] | undefined): Lang {
