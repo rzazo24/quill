@@ -418,17 +418,17 @@ describe('reposts of the people you follow', () => {
   it('Following shows them, marked with who reposted, at the time of the repost', async () => {
     const a = boot({ events: feed, stored: { me } }); await tick(150)
     const note = [...a.root.querySelectorAll('article.note')].find((n) => n.textContent!.includes('a note worth sharing'))!
-    expect(note.querySelector('.reposted')!.textContent).toBe('Ana reposted'); expect(note.querySelector('.reposted svg')).not.toBeNull()
+    expect(note.querySelector('.reposted')!.textContent).toMatch(/^Ana reposted · /); expect(note.querySelector('.reposted svg')).not.toBeNull()
     const order = [...a.root.querySelectorAll('article.note, details.folded')].map((n) => n.textContent!); expect(order.findIndex((t) => t.includes('a note worth sharing'))).toBeLessThan(order.findIndex((t) => t.includes('a post from my friend')))
   })
   it('several reposters are one card: "Ana and 1 more reposted"', async () => {
     const a = boot({ events: [...feed, rp2], stored: { me } }); await tick(150)
     const notes = [...a.root.querySelectorAll('article.note')].filter((n) => n.textContent!.includes('a note worth sharing')); expect(notes).toHaveLength(1)
-    expect(notes[0]!.querySelector('.reposted')!.textContent).toMatch(/and 1 more reposted$/)
+    expect(notes[0]!.querySelector('.reposted')!.textContent).toMatch(/and 1 more reposted · /)
   })
   it('the filter still judges the note by its author: a stranger\'s reposted note is folded with the reason', async () => {
     const a = boot({ events: feed, stored: { me } }); await tick(150)
-    expect(a.root.querySelector('details.folded')!.textContent).toContain('No path from you'); expect(a.root.querySelector('details.folded .reposted')!.textContent).toBe('Ana reposted')
+    expect(a.root.querySelector('details.folded')!.textContent).toContain('No path from you'); expect(a.root.querySelector('details.folded .reposted')!.textContent).toMatch(/^Ana reposted · /)
   })
   it('can be switched off in Settings; the choice is remembered and the feed is rebuilt without them', async () => {
     const a = boot({ events: feed, stored: { me } }); await tick(150); expect(a.text()).toContain('a note worth sharing')
