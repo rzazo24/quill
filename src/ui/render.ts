@@ -349,7 +349,7 @@ function card(j: Judged, v: View, extra: Child[] = []): HTMLElement {
       hits.length ? h('p', { class: 'interest' }, icon('star', 14), t(v.lang, 'interestIn', { topics: hits.join(', ') })) : null,
       j.talkedBy?.length ? h('p', { class: 'reposted' }, icon('thread', 14), j.talkedBy.length > 1 ? t(v.lang, 'talkedByMany', { who: nameOf(v, j.talkedBy[0]!), n: j.talkedBy.length - 1 }) : t(v.lang, 'talkedByOne', { who: nameOf(v, j.talkedBy[0]!) })) : null,
       j.pickedBy?.length ? h('p', { class: 'reposted' }, icon('people', 14), j.pickedBy.length > 1 ? t(v.lang, 'pickedByMany', { who: nameOf(v, j.pickedBy[0]!), n: j.pickedBy.length - 1 }) : t(v.lang, 'pickedByOne', { who: nameOf(v, j.pickedBy[0]!) })) : null,
-      j.repostedBy?.length ? h('p', { class: 'reposted' }, icon('repost', 14), j.repostedBy.length > 1 ? t(v.lang, 'repostedMany', { who: nameOf(v, j.repostedBy[0]!), n: j.repostedBy.length - 1 }) : t(v.lang, 'repostedOne', { who: nameOf(v, j.repostedBy[0]!) })) : null,
+      j.repostedBy?.length ? h('p', { class: 'reposted' }, icon('repost', 14), j.repostedBy.length > 1 ? t(v.lang, 'repostedMany', { who: nameOf(v, j.repostedBy[0]!), n: j.repostedBy.length - 1 }) : t(v.lang, 'repostedOne', { who: nameOf(v, j.repostedBy[0]!) }), j.repostedAt ? h('span', { class: 'meta' }, ` · ${ago(v.lang, j.repostedAt, v.nowMs)}`) : null) : null, // the feed is in the order of the reposts: their time shows why an older note is up here
       h('header', {},
         // name and time run together and may wrap onto two lines; the thread button stays at the top right, always
         h('span', { class: 'byline' },

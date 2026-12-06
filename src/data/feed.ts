@@ -26,8 +26,8 @@ export async function loadFollowing(f: Fetcher, ctx: Context, settings: Settings
   if (!reposted) return judgeAll(roots, ctx, settings)
   const refs = (await reposted).filter((r) => !ctx.muted.has(r.reposter))
   const items = mergeFeed(roots, refs, await fetchOriginals(f, refs).catch(() => new Map()), FEED_LIMIT)
-  const by = new Map(items.map((i) => [i.event.id, i.repostedBy]))
-  return judgeAll(items.map((i) => i.event), ctx, settings).map((j) => ({ ...j, ...(by.get(j.event.id)?.length ? { repostedBy: by.get(j.event.id)! } : {}) }))
+  const by = new Map(items.map((i) => [i.event.id, i]))
+  return judgeAll(items.map((i) => i.event), ctx, settings).map((j) => { const i = by.get(j.event.id); return { ...j, ...(i?.repostedBy.length ? { repostedBy: i.repostedBy, repostedAt: i.at } : {}) } })
 }
 
 /** Notes that tag you (replies and mentions) from anyone: this is where the filter has work to do. */
