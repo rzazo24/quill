@@ -650,6 +650,7 @@ export function renderPrefs(p: PrefsProps, v: View): HTMLElement {
       h('button', { type: 'button', class: 'link', ...(state(u) === 'testing' ? { disabled: true } : {}), onClick: () => p.onTest(u) }, t(v.lang, 'relayTest')),
       h('button', { type: 'button', class: 'link', ...(p.relays.length <= 1 ? { disabled: true, title: t(v.lang, 'relayLast') } : {}), 'aria-label': `${t(v.lang, 'relayRemove')} ${u}`, onClick: () => p.onRemove(u) }, t(v.lang, 'relayRemove'))))),
     h('form', { class: 'relay-add', onSubmit: (e: Event) => { e.preventDefault(); p.onAdd(input.value) } }, input, ' ', h('button', { type: 'submit' }, t(v.lang, 'relayAdd'))),
+    h('p', {}, h('a', { class: 'button', href: '#/settings/relays' }, t(v.lang, 'rcOpen'))),
     p.error ? h('p', { class: 'error', role: 'alert' }, p.error) : null,
     p.isDefault ? null : h('p', {}, h('button', { type: 'button', class: 'link', onClick: p.onReset }, t(v.lang, 'relayReset'))),
     renderRelayListSync(p, v),

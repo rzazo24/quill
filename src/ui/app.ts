@@ -44,6 +44,8 @@ import { formatSats } from '../core/zap.js'
 import { checkTemplate, MAX_NOTE_CHARS, withClientTag, type Template } from '../sign/policy.js'
 import { adopt, h, markDrawn, place, reuseNotes } from './dom.js'
 import { cobweb, icon, logo, pumpkin, snowflakes, tree } from './icons.js'
+import { renderRelayCheck } from './relaycheck-ui.js'
+import type { RelayReport } from '../net/relaycheck.js'
 import { ago, detectLang, problemText, setFestive, t, type Key, type Lang } from './i18n.js'
 import { PAGE, POLL_KIND, type TranslationState, translationBox, renderRescue, type RescueState, renderArticle, renderContent, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
 import { reactionBar, renderSignArea, type Composer, type Flash, type FollowPanel, type Review } from './sign-ui.js'
@@ -72,7 +74,7 @@ export interface Deps {
   env?: Env; onVisible?: (cb: (awayMs: number) => void) => void
   /** Is there a newer build of the app on the server? Asked at start, whenever the app comes back to the foreground and on every `onTick`. */
   /** Tells the code that talks to relays which list to use now (called at start and whenever the reader changes it). */
-  setRelays?: (relays: string[]) => void; /** Does something answer at this address? */ probeRelay?: (url: string) => Promise<boolean>
+  setRelays?: (relays: string[]) => void; /** Does something answer at this address? */ probeRelay?: (url: string) => Promise<boolean>; /** "Check my relays": one relay's report (tests pass a fake). */ checkRelay?: (url: string, mine: string[]) => Promise<RelayReport>
   /** "Back" button: where the reader came from (the browser's history). */
   goBack?: () => void
   checkVersion?: () => Promise<boolean>; onTick?: (cb: () => void) => void; reload?: () => void
@@ -92,7 +94,7 @@ export interface Deps {
   verify?: (e: NostrEvent) => boolean
 }
 
-type Route = { name: 'following' } | { name: 'search' } | { name: 'saved' } | { name: 'pick' } | { name: 'article'; naddr: string; pubkey: string; identifier: string; relays: string[] } | { name: 'mentions' } | { name: 'me' } | { name: 'settings'; focus?: 'filter' } | { name: 'help' } | { name: 'user'; pubkey: string } | { name: 'people'; list: 'following' | 'followers' } | { name: 'note'; id: string; from?: string }
+type Route = { name: 'following' } | { name: 'search' } | { name: 'saved' } | { name: 'pick' } | { name: 'article'; naddr: string; pubkey: string; identifier: string; relays: string[] } | { name: 'mentions' } | { name: 'me' } | { name: 'settings'; focus?: 'filter' | 'relays' } | { name: 'help' } | { name: 'user'; pubkey: string } | { name: 'people'; list: 'following' | 'followers' } | { name: 'note'; id: string; from?: string }
 /** Someone with no account who opens a link to a note: they read that one public note and its replies, exactly as they are. No follows, no mutes, no rule that hides anything. */
 const GUEST_CONTEXT: Context = { me: '', follows: new Set(), muted: new Set(), mutedWords: [], graph: { loaded: false, distance: () => null } }
 const GUEST_SETTINGS: Settings = { rules: { repeatedText: false, burst: false, linkOnly: false, mentionFlood: false, notText: false, outsideNetwork: false }, maxDistance: 2, burstEvents: 5 }
@@ -116,7 +118,7 @@ export function parseRoute(hash: string): Route {
   if (hash === '#/me/following' || hash === '#/me/followers') return { name: 'people', list: hash === '#/me/following' ? 'following' : 'followers' }
   const u = /^#\/user\/(.+)$/.exec(hash)
   if (u) { const r = parseIdentity(decodeURIComponent(u[1]!)); if (r.ok) return { name: 'user', pubkey: r.pubkey } } // an account: its key in hex, npub or nprofile
-  return hash === '#/search' || /^#\/tag\/[^/]+$/.test(hash) ? { name: 'search' } : hash === '#/mentions' ? { name: 'mentions' } : hash === '#/me' ? { name: 'me' } : hash === '#/help' ? { name: 'help' } : hash === '#/settings' ? { name: 'settings' } : hash === '#/settings/filter' ? { name: 'settings', focus: 'filter' } : { name: 'following' }
+  return hash === '#/search' || /^#\/tag\/[^/]+$/.test(hash) ? { name: 'search' } : hash === '#/mentions' ? { name: 'mentions' } : hash === '#/me' ? { name: 'me' } : hash === '#/help' ? { name: 'help' } : hash === '#/settings' ? { name: 'settings' } : hash === '#/settings/filter' ? { name: 'settings', focus: 'filter' } : hash === '#/settings/relays' ? { name: 'settings', focus: 'relays' } : { name: 'following' }
 }
 
 export function startApp(root: HTMLElement, deps: Deps): void {
@@ -1285,6 +1287,22 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     if (!r.ok) { relayError = t(lang, r.why === 'invalid' ? 'relayBad' : r.why === 'duplicate' ? 'relayDup' : 'relayFull'); return draw() }
     changeRelays(r.list)
   }
+  // "Check my relays" (Settings › Relays): run on demand, never by itself
+  let relayReports: Map<string, RelayReport | 'checking'> | undefined, relayAsked = 0
+  async function runRelayCheck(): Promise<void> {
+    if (!deps.checkRelay || !me) return
+    const list = [...relays], check = deps.checkRelay
+    relayReports = new Map(list.map((u) => [u, 'checking' as const])); draw()
+    let mine: string[] = []
+    try { mine = (await fetcher.query({ authors: [me], kinds: [1], limit: 50 })).sort((a, b) => b.created_at - a.created_at).slice(0, 50).map((e) => e.id) } catch { mine = [] }
+    relayAsked = mine.length
+    const reports = relayReports
+    await Promise.all(list.map(async (u) => {
+      let rep: RelayReport
+      try { rep = await check(u, mine) } catch { rep = { url: u, openMs: null, info: null, newestAge: null, holds: null, write: null } }
+      if (relayReports === reports) { reports.set(u, rep); draw() }
+    }))
+  }
   function onTestRelay(url: string): void {
     if (!deps.probeRelay) return
     probes.set(url, 'testing'); draw()
@@ -1867,6 +1885,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     const helpPage = renderHelp(view(), helpOpen, (id, isOpen) => { if (isOpen) helpOpen.add(id); else helpOpen.delete(id) })
     const content: (HTMLElement | null)[] = route.name === 'help' ? [signArea, helpPage]
       : !me ? [...(route.name === 'note' && guestBody ? [guestBody] : []), loginForm, signArea, route.name === 'note' ? null : guestPick]
+      : route.name === 'settings' && route.focus === 'relays' ? [renderRelayCheck({ lang, relays, reports: relayReports, asked: relayAsked, nowMs: deps.nowMs?.() ?? Date.now(), onRun: () => void runRelayCheck(), back: backLink() })]
       : route.name === 'settings' ? [signArea, renderPrefs({ zapHistory: { open: zapHistoryOpen, state: zapHistoryState, onToggle: (o: boolean) => { zapHistoryOpen = o; if (o) void loadZapHistory(); else draw() } }, ...(signer ? { photos: { on: photosOn, listed: myBlossom ?? [], chosen: photoServer, suggested: SUGGESTED_SERVERS, onToggle: setPhotos, onChoose: choosePhotoServer, draft: blossomDraft, ...(signer.state === 'connected' ? { onPublishList: () => void publishPhotoList(), onDraft: (l: string[]) => { blossomDraft = JSON.stringify(l) === JSON.stringify(myBlossom) ? null : l; draw() }, onPublishDraft: () => void publishPhotoDraft() } : {}) } } : {}), font, avatars: avatarStyle, sampleKey: me!, onAvatars: changeAvatars, realAvatars, onRealAvatars: changeRealAvatars, scheme, onScheme: changeScheme, halloween: halloween(), onHalloween: changeTheme, christmas: christmas(), onChristmas: changeXmas, autoImages, onAutoImages: changeAutoImages, interests, onInterests: changeInterests, reposts: showReposts, onReposts: changeReposts, clientTag, onClientTag: changeClientTag, outbox: readOutbox, ...(signer ? { inbox: sendInbox, onInbox: changeInbox } : {}), onOutbox: changeOutbox, nwc: { relay: nwcOf()?.relays[0] ?? null, state: nwcState, error: nwcError, canSign: signer?.state === 'connected' }, onNwcSave: saveNwc, onNwcRemove: removeNwc, onNwcTest: () => void testNwc(), ai: { to: aiTo, saved: aiCfg ? { host: hostOf(aiCfg.base), model: aiCfg.model } : null, state: aiState, error: aiError, presets: PRESETS }, onAiTo: changeAiTo, onAiSave: saveAi, onAiTest: () => void testAi(), onAiRemove: removeAi, relays, isDefault: sameList(relays, defaultRelays), error: relayError, probe: probes, onFont: changeFont, onAdd: onAddRelay, onRemove: (u) => changeRelays(removeRelay(relays, u)), onTest: onTestRelay, onReset: () => changeRelays(defaultRelays),
         list: { state: listState(published, relays), publishedCount: published?.length ?? 0, canSign: signer?.state === 'connected', confirming: confirmingList },
         onAskPublish: () => { confirmingList = true; draw() }, onCancelPublish: () => { confirmingList = false; draw() }, onPublish: () => void publishList(), onUsePublished: () => { if (published) changeRelays(published) } }, view()), renderRescue({ state: rescue, saving: rescueSaving, savedCount: rescueSaved, restoreNote, onSaveMissed: () => void saveMissed(), ...(publisher ? { onRestore: (f: File) => void restoreRescue(f) } : {}), onScan: () => void scanRescue(), onCopy: () => void copyRescue(), onSave: () => void saveRescue() }, view()), renderSettings({ settings, words, graph: session ? { ...session.graphInfo, loaded: session.graphInfo.graph.loaded } : null, onSettings: changeSettings, onWords: changeWords }, view())]

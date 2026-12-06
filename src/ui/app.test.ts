@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { RelayReport } from '../net/relaycheck.js'
 import { generateSecretKey, getPublicKey, nip19, type Event, type Filter } from 'nostr-tools'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ev, pk } from '../core/testutil.js'
@@ -18,7 +19,7 @@ const roots: HTMLElement[] = []
 /** A choice in the search Filters (Show / Search in): its buttons are there even while the panel is folded. */
 const pickFilter = (a: { root: HTMLElement }, label: string) => ([...a.root.querySelectorAll('.search-filters button')].find((b) => b.textContent === label) as HTMLButtonElement).click()
 
-function boot(opts: { silent?: { on: boolean }; events?: Event[]; delayMs?: number; stored?: Record<string, string>; languages?: string[]; env?: { ios: boolean; standalone: boolean }; clock?: { now: number }; newer?: { value: boolean }; reachable?: (url: string) => boolean; goBack?: () => void; wide?: { value: boolean }; copy?: (text: string) => void; searchable?: Event[]; onlyWhenAll?: (e: Event) => boolean; slowFor?: (f: Filter) => number; failFor?: (f: Filter) => boolean; light?: { value: boolean }; elsewhere?: { relay: string; events: Event[]; delayMs: number }; avatarProxy?: string; pick?: unknown; saveFile?: (name: string, text: string) => void; aiFetch?: typeof fetch } = {}) {
+function boot(opts: { checkRelay?: (url: string, mine: string[]) => Promise<RelayReport>; silent?: { on: boolean }; events?: Event[]; delayMs?: number; stored?: Record<string, string>; languages?: string[]; env?: { ios: boolean; standalone: boolean }; clock?: { now: number }; newer?: { value: boolean }; reachable?: (url: string) => boolean; goBack?: () => void; wide?: { value: boolean }; copy?: (text: string) => void; searchable?: Event[]; onlyWhenAll?: (e: Event) => boolean; slowFor?: (f: Filter) => number; failFor?: (f: Filter) => boolean; light?: { value: boolean }; elsewhere?: { relay: string; events: Event[]; delayMs: number }; avatarProxy?: string; pick?: unknown; saveFile?: (name: string, text: string) => void; aiFetch?: typeof fetch } = {}) {
   const root = document.createElement('div'); document.body.append(root); roots.push(root)
   const location = { hash: '' }, listeners: (() => void)[] = []
   // the tests do not depend on today's date: without a clock of their own, the Halloween season (late October) and the Christmas one are not let in by themselves (a test that wants Christmas stores xmas: '', so the season decides)
@@ -26,7 +27,7 @@ function boot(opts: { silent?: { on: boolean }; events?: Event[]; delayMs?: numb
   startApp(root, {
     ...(opts.avatarProxy ? { avatarProxy: opts.avatarProxy } : {}),
     ...(opts.pick !== undefined ? { pickSource: async () => opts.pick } : {}),
-    fetcher: { ...(opts.silent ? { activity: () => ({ asked: Date.now(), answered: opts.silent!.on ? 0 : Date.now() }) } : {}), query: async (f, o) => { calls.n++; filters.push(f); if (opts.failFor?.(f)) throw new Error('relay trouble'); if (o?.only) { const el = opts.elsewhere; if (!el || !o.only.includes(el.relay)) return []; await new Promise((r) => setTimeout(r, el.delayMs)); return el.events.filter((e) => answers(f, e)) } return base.query(f, o) }, reconnect: () => { reconnects.n++ } }, env: opts.env, goBack: opts.goBack, nowMs: opts.clock ? () => opts.clock!.now : undefined, onVisible: (cb) => visible.push(cb), onTick: (cb) => ticks.push(cb), onPoll: (cb) => polls.push(cb), setRelays: (l) => setRelays.push(l), probeRelay: async (u) => (opts.reachable ?? (() => true))(u), isWide: () => !!opts.wide?.value, verify: (e) => e.content !== 'tampered', prefersLight: () => !!opts.light?.value, onSchemeChange: (cb) => schemeChanged.push(cb), onWide: (cb) => wideChanged.push(cb), reload: () => { reloads.n++ },
+    fetcher: { ...(opts.silent ? { activity: () => ({ asked: Date.now(), answered: opts.silent!.on ? 0 : Date.now() }) } : {}), query: async (f, o) => { calls.n++; filters.push(f); if (opts.failFor?.(f)) throw new Error('relay trouble'); if (o?.only) { const el = opts.elsewhere; if (!el || !o.only.includes(el.relay)) return []; await new Promise((r) => setTimeout(r, el.delayMs)); return el.events.filter((e) => answers(f, e)) } return base.query(f, o) }, reconnect: () => { reconnects.n++ } }, env: opts.env, goBack: opts.goBack, nowMs: opts.clock ? () => opts.clock!.now : undefined, onVisible: (cb) => visible.push(cb), onTick: (cb) => ticks.push(cb), onPoll: (cb) => polls.push(cb), setRelays: (l) => setRelays.push(l), probeRelay: async (u) => (opts.reachable ?? (() => true))(u), ...(opts.checkRelay ? { checkRelay: opts.checkRelay } : {}), isWide: () => !!opts.wide?.value, verify: (e) => e.content !== 'tampered', prefersLight: () => !!opts.light?.value, onSchemeChange: (cb) => schemeChanged.push(cb), onWide: (cb) => wideChanged.push(cb), reload: () => { reloads.n++ },
     copy: opts.copy, saveFile: opts.saveFile, aiFetch: opts.aiFetch,
     searchFetcher: opts.searchable ? { query: async (f: Filter) => opts.searchable!.filter((e) => answers(f, e) && (!(f as { search?: string }).search || e.content.toLowerCase().includes((f as { search: string }).search.toLowerCase()))) } : undefined,
     checkVersion: opts.newer ? async () => { asked.n++; return opts.newer!.value } : undefined, languages: opts.languages ?? ['en'], location, onHash: (cb) => listeners.push(cb), setHash: (h) => { location.hash = h; listeners.forEach((l) => l()) },
@@ -1772,3 +1773,26 @@ describe('translating a note with the reader\'s own AI key', () => {
   })
 })
 
+
+describe('checking my relays', () => {
+  it('Settings links to it; it runs only when asked, with the reader\'s own note ids, and shows a card per relay and a summary', async () => {
+    const asked: [string, string[]][] = []
+    const checkRelay = async (url: string, mine: string[]): Promise<RelayReport> => {
+      asked.push([url, mine])
+      return url.includes('hivescope') ? { url, openMs: 80, info: { name: 'HiveScope', software: 'https://github.com/fiatjaf/khatru' }, newestAge: 30, holds: { found: mine.length, of: mine.length }, write: { state: 'accepted' } }
+        : { url, openMs: 120, info: null, newestAge: 30, holds: { found: 0, of: mine.length }, write: { state: 'refused', reason: 'blocked: not in our web of trust' } }
+    }
+    const a = boot({ events: world, stored: { me, relays: JSON.stringify(['wss://relay.hivescope.xyz', 'wss://wot.example']) }, checkRelay }); await tick(200)
+    await a.go('#/settings'); await tick(80)
+    expect((a.root.querySelector('a[href="#/settings/relays"]') as HTMLAnchorElement).textContent).toBe('Check my relays')
+    await a.go('#/settings/relays'); await tick(80)
+    expect(asked).toEqual([]); expect(a.root.querySelector('.relay-checks')).toBeNull() // nothing runs by itself
+    ;[...a.root.querySelectorAll('button')].find((b) => b.textContent === 'Check my relays')!.click(); await tick(150)
+    expect(asked.map(([u]) => u)).toEqual(['wss://relay.hivescope.xyz', 'wss://wot.example'])
+    const mine = world.filter((e) => e.pubkey === me && e.kind === 1).map((e) => e.id); expect(new Set(asked[0]![1])).toEqual(new Set(mine))
+    const cards = [...a.root.querySelectorAll('.relay-check')]; expect(cards).toHaveLength(2)
+    expect(cards[0]!.textContent).toContain('HiveScope'); expect(cards[0]!.textContent).toContain('Takes writes right now'); expect(cards[0]!.classList.contains('warn')).toBe(false)
+    expect(cards[1]!.textContent).toContain('Refused a write: blocked: not in our web of trust'); expect(cards[1]!.classList.contains('warn')).toBe(true)
+    expect(a.root.querySelector('.rc-summary')!.textContent).toBe('2 relays · 2 answer · 1 take writes. 1 with something to look at.')
+  })
+})

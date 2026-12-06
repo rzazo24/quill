@@ -561,3 +561,11 @@ ul.zap-history li > .meta { flex: none; font-size: .8rem }
 .draft-via { margin: 6px 0 0; font-size: .85rem; overflow-wrap: anywhere }
 /* A profile that shows its own private key: anyone can post as it */
 .profile .key-public { border-left: 3px solid #f59e0b; padding: 8px 10px; background: rgba(245, 158, 11, .08); border-radius: 6px; font-size: .9rem; margin: 8px 0 }
+
+/* Check my relays (Settings › Relays): a card per relay, its lines green when fine and red when there is something to look at */
+.relay-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px }
+.relay-check h3 { margin: 0 0 4px; font-size: 1rem; overflow-wrap: anywhere }
+.relay-check.warn { border-left: 3px solid var(--amber) } .relay-check.bad { border-left: 3px solid var(--red) }
+.rc-lines { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; font-size: .92rem }
+.rc-lines .good-line::before { content: '✓ '; color: var(--accent) } .rc-lines .bad-line::before, .relay-check > .bad-line::before { content: '! '; color: var(--red); font-weight: 700 }
+.rc-flags { color: var(--amber) } .rc-summary { margin: 8px 0 0; font-weight: 600 }
