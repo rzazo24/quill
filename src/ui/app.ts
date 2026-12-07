@@ -46,6 +46,7 @@ import { adopt, h, markDrawn, place, reuseNotes } from './dom.js'
 import { cobweb, icon, logo, pumpkin, snowflakes, tree } from './icons.js'
 import { renderRelayCheck } from './relaycheck-ui.js'
 import { parseRoute, type Route } from './route.js'
+import { createRelayCheck } from './controllers/relay-check.js'
 import type { RelayReport } from '../net/relaycheck.js'
 import { ago, detectLang, problemText, setFestive, t, type Key, type Lang } from './i18n.js'
 import { PAGE, POLL_KIND, type TranslationState, translationBox, renderRescue, type RescueState, renderArticle, renderContent, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
@@ -1307,36 +1308,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     changeRelays(r.list)
   }
   // "Check my relays" (Settings › Relays): run on demand, never by itself
-  let relayReports: Map<string, RelayReport | 'checking'> | undefined, relayAsked = 0, relayMine: NostrEvent[] = []
-  const relaySending = new Map<string, { state: 'sending' } | { state: 'done'; ok: number; of: number }>()
-  let relayRemoveAsk: string | null = null // the relay whose removal waits for a yes
-  async function runRelayCheck(): Promise<void> {
-    if (!deps.checkRelay || !me) return
-    const list = [...relays], check = deps.checkRelay
-    relayReports = new Map(list.map((u) => [u, 'checking' as const])); draw()
-    let mine: string[] = []
-    relaySending.clear()
-    try { relayMine = (await fetcher.query({ authors: [me], kinds: [1], limit: 50 })).sort((a, b) => b.created_at - a.created_at).slice(0, 50); mine = relayMine.map((e) => e.id) } catch { relayMine = []; mine = [] }
-    relayAsked = mine.length
-    const reports = relayReports
-    await Promise.all(list.map(async (u) => {
-      let rep: RelayReport
-      try { rep = await check(u, mine) } catch { rep = { url: u, openMs: null, info: null, newestAge: null, holds: null, write: null } }
-      if (relayReports === reports) { reports.set(u, rep); draw() }
-    }))
-  }
-  /** The reader's notes a relay lacks, sent to it as they are (already signed: nothing new is signed); then that relay is checked again. */
-  async function sendMissing(url: string): Promise<void> {
-    const rep = relayReports?.get(url)
-    if (!publisher || !me || !rep || rep === 'checking' || relaySending.get(url)?.state === 'sending') return
-    const held = new Set(rep.held ?? []), missing = relayMine.filter((e) => !held.has(e.id))
-    if (!missing.length) return
-    relaySending.set(url, { state: 'sending' }); draw()
-    let ok = 0
-    try { ok = (await copyNotes(publisher, new Map([[url, missing]])))[0]?.ok ?? 0 } catch { ok = 0 }
-    relaySending.set(url, { state: 'done', ok, of: missing.length }); draw()
-    if (deps.checkRelay && relayReports) { const again = await deps.checkRelay(url, relayMine.map((e) => e.id)).catch(() => null); if (again && relayReports) { relayReports.set(url, again); draw() } }
-  }
+  const relayCheck = createRelayCheck({ fetcher, publisher, checkRelay: deps.checkRelay, me: () => me, relays: () => relays, draw, remove: (u) => changeRelays(removeRelay(relays, u)) })
   function onTestRelay(url: string): void {
     if (!deps.probeRelay) return
     probes.set(url, 'testing'); draw()
@@ -1934,7 +1906,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     const helpPage = renderHelp(view(), helpOpen, (id, isOpen) => { if (isOpen) helpOpen.add(id); else helpOpen.delete(id) })
     const content: (HTMLElement | null)[] = route.name === 'help' ? [signArea, helpPage]
       : !me ? [...(route.name === 'note' && guestBody ? [guestBody] : []), loginForm, signArea, route.name === 'note' ? null : guestPick]
-      : route.name === 'settings' && route.focus === 'relays' ? [renderRelayCheck({ lang, relays, reports: relayReports, asked: relayAsked, nowMs: deps.nowMs?.() ?? Date.now(), onRun: () => void runRelayCheck(), ...(publisher ? { onSendMissing: (u: string) => void sendMissing(u) } : {}), onRemove: (u: string) => { relayRemoveAsk = null; changeRelays(removeRelay(relays, u)) }, asking: relayRemoveAsk, onAskRemove: (u: string) => { relayRemoveAsk = u; draw() }, onCancelRemove: () => { relayRemoveAsk = null; draw() }, sending: relaySending, back: backLink() })]
+      : route.name === 'settings' && route.focus === 'relays' ? [renderRelayCheck({ lang, relays, ...relayCheck.props(), nowMs: deps.nowMs?.() ?? Date.now(), back: backLink() })]
       : route.name === 'settings' ? [signArea, renderPrefs({ zapHistory: { open: zapHistoryOpen, state: zapHistoryState, onToggle: (o: boolean) => { zapHistoryOpen = o; if (o) void loadZapHistory(); else draw() } }, ...(signer ? { photos: { on: photosOn, listed: myBlossom ?? [], chosen: photoServer, suggested: SUGGESTED_SERVERS, onToggle: setPhotos, onChoose: choosePhotoServer, draft: blossomDraft, ...(signer.state === 'connected' ? { onPublishList: () => void publishPhotoList(), onDraft: (l: string[]) => { blossomDraft = JSON.stringify(l) === JSON.stringify(myBlossom) ? null : l; draw() }, onPublishDraft: () => void publishPhotoDraft() } : {}) } } : {}), font, avatars: avatarStyle, sampleKey: me!, onAvatars: changeAvatars, realAvatars, onRealAvatars: changeRealAvatars, scheme, onScheme: changeScheme, halloween: halloween(), onHalloween: changeTheme, christmas: christmas(), onChristmas: changeXmas, autoImages, onAutoImages: changeAutoImages, interests, onInterests: changeInterests, reposts: showReposts, onReposts: changeReposts, clientTag, onClientTag: changeClientTag, outbox: readOutbox, ...(signer ? { inbox: sendInbox, onInbox: changeInbox } : {}), onOutbox: changeOutbox, nwc: { relay: nwcOf()?.relays[0] ?? null, state: nwcState, error: nwcError, canSign: signer?.state === 'connected' }, onNwcSave: saveNwc, onNwcRemove: removeNwc, onNwcTest: () => void testNwc(), ai: { to: aiTo, saved: aiCfg ? { host: hostOf(aiCfg.base), model: aiCfg.model } : null, state: aiState, error: aiError, presets: PRESETS }, onAiTo: changeAiTo, onAiSave: saveAi, onAiTest: () => void testAi(), onAiRemove: removeAi, relays, isDefault: sameList(relays, defaultRelays), error: relayError, probe: probes, onFont: changeFont, onAdd: onAddRelay, onRemove: (u) => changeRelays(removeRelay(relays, u)), onTest: onTestRelay, onReset: () => changeRelays(defaultRelays),
         list: { state: listState(published, relays), publishedCount: published?.length ?? 0, canSign: signer?.state === 'connected', confirming: confirmingList },
         onAskPublish: () => { confirmingList = true; draw() }, onCancelPublish: () => { confirmingList = false; draw() }, onPublish: () => void publishList(), onUsePublished: () => { if (published) changeRelays(published) } }, view()), renderRescue({ state: rescue, saving: rescueSaving, savedCount: rescueSaved, restoreNote, onSaveMissed: () => void saveMissed(), ...(publisher ? { onRestore: (f: File) => void restoreRescue(f) } : {}), onScan: () => void scanRescue(), onCopy: () => void copyRescue(), onSave: () => void saveRescue() }, view()), renderSettings({ settings, words, graph: session ? { ...session.graphInfo, loaded: session.graphInfo.graph.loaded } : null, onSettings: changeSettings, onWords: changeWords }, view())]
