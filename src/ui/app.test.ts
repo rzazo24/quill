@@ -1822,7 +1822,12 @@ describe('fixing what the relay check finds', () => {
     fixed = true; send.click(); await tick(800)
     expect(sent).toEqual([[mine[0]!, ['wss://lacks.example']]]) // the one it lacked, to that relay only
     expect(a.text()).toContain('It took 1 of 1.'); expect(a.text()).toContain(`Holds ${mine.length} of your last ${mine.length} notes`)
-    ;[...a.root.querySelectorAll('button')].find((b) => b.textContent === 'Remove it from my list')!.click(); await tick(80)
+    const button = (label: string) => [...a.root.querySelectorAll('button')].find((b) => b.textContent === label) as HTMLButtonElement
+    button('Remove it from my list').click(); await tick(40)
+    expect(a.text()).toContain('Remove down.example from your list?'); expect(JSON.parse(a.mem.get('relays')!)).toHaveLength(2) // asks first: nothing removed yet
+    button('Cancel').click(); await tick(40)
+    expect(a.text()).not.toContain('Remove down.example from your list?'); expect(JSON.parse(a.mem.get('relays')!)).toHaveLength(2)
+    button('Remove it from my list').click(); await tick(40); button('Remove').click(); await tick(80)
     expect(JSON.parse(a.mem.get('relays')!)).toEqual(['wss://lacks.example']); expect(a.text()).not.toContain('down.example')
   })
 })

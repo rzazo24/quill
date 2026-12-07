@@ -17,8 +17,11 @@ export interface RelayCheckProps {
   onRun: () => void
   /** Sends a relay the reader's notes it lacks (absent: no signer-free copy possible, the button is left out) */
   onSendMissing?: (url: string) => void
-  /** Takes a relay out of the reader's list (absent for the last one) */
+  /** Takes a relay out of the reader's list (absent for the last one). It asks first: `asking` is the relay whose removal waits for a yes */
   onRemove?: (url: string) => void
+  asking?: string | null
+  onAskRemove?: (url: string) => void
+  onCancelRemove?: () => void
   /** per relay, how sending its missing notes went */
   sending?: Map<string, { state: 'sending' } | { state: 'done'; ok: number; of: number }>
   back: HTMLElement
@@ -48,7 +51,11 @@ function card(p: RelayCheckProps, url: string): HTMLElement {
   const r = p.reports?.get(url), L = p.lang
   if (!r || r === 'checking') return h('li', { class: 'relay-check card' }, h('h3', {}, host(url)), h('p', { class: 'status loading', role: 'status' }, h('span', {}, t(L, 'rcChecking'))))
   if (r.openMs === null) return h('li', { class: 'relay-check card bad' }, h('h3', {}, host(url)), h('p', { class: 'bad-line' }, t(L, 'rcDown')),
-    p.onRemove && p.relays.length > 1 ? h('p', {}, h('button', { type: 'button', class: 'link', onClick: () => p.onRemove!(url) }, t(L, 'rcRemove'))) : null)
+    p.onRemove && p.relays.length > 1 ? (p.asking === url
+      // a relay down for a moment is easy to lose with a stray tap: it asks first, like deleting a note or sharing one
+      ? h('div', { class: 'confirm-remove', role: 'alertdialog', 'aria-label': t(L, 'rcRemove') }, h('p', {}, t(L, 'rcRemoveAsk', { relay: host(url) })),
+        h('p', { class: 'buttons' }, h('button', { type: 'button', class: 'danger', onClick: () => p.onRemove!(url) }, t(L, 'rcRemoveYes')), ' ', h('button', { type: 'button', onClick: () => p.onCancelRemove?.() }, t(L, 'cancel'))))
+      : h('p', {}, h('button', { type: 'button', class: 'link', onClick: () => p.onAskRemove?.(url) }, t(L, 'rcRemove')))) : null)
   const line = (ok: boolean | null, text: string) => h('li', { class: ok === null ? 'meta' : ok ? 'good-line' : 'bad-line' }, text)
   const w = r.write
   const lines = [
