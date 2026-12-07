@@ -28,6 +28,7 @@ describe('i18n', () => {
     expect(ago('en', now / 1000 - 5, now)).toBe('now')
     expect(ago('en', now / 1000 - 600, now)).toBe('10m'); expect(ago('es', now / 1000 - 600, now)).toBe('10m') // short, no "ago" / "hace"
     expect(ago('en', now / 1000 - 3600 * 5, now)).toBe('5h'); expect(ago('en', now / 1000 - 86400 * 3, now)).toBe('3d')
+    expect([50, 3599, 86399, 86400 * 7 - 1].map((s) => ago('en', now / 1000 - s, now))).toEqual(['1m', '59m', '23h', '6d']) // rounded down: never "60m" or "24h", never "0m"
     expect(ago('en', now / 1000 - 86400 * 10, now)).toBe('4 Nov'); expect(ago('es', now / 1000 - 86400 * 10, now)).toBe('4 nov') // a week or more: the date
     expect(ago('en', now / 1000 - 86400 * 400, now)).toMatch(/2022$/) // another year: with it
     expect(ago('en', now / 1000 + 100, now)).toBe('now') // a clock in the future is not a negative age

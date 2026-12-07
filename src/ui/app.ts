@@ -1212,13 +1212,13 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     return pk ? h('a', { class: 'card pick-card', href: '#/pick' }, h('span', { class: 'pick-text' }, h('strong', {}, icon('star', 16), t(lang, 'pickTitle')), h('span', { class: 'meta' }, t(lang, 'pickCount', { n: pk.items.length }))), icon('chevron', 18)) : null
   }
 
-  /** Reads everything again from the relays (an installed app has no pull-to-refresh). */
   /** The open tab tapped again: back to the top of its list (smoothly where it can), with the bars showing, while it reloads. */
   function toTop(): void {
     scrollToTop = true; barsHidden = false; root.classList.remove('bars-hidden')
     const main = root.querySelector<HTMLElement>('main.view')
     if (main) { if (typeof main.scrollTo === 'function') main.scrollTo({ top: 0, behavior: 'smooth' }); else main.scrollTop = 0 }
   }
+  /** Reads everything again from the relays (an installed app has no pull-to-refresh). */
   function refresh(): void { listPages.clear(); pickCache = null; pageCache.clear(); fetcher.clear(); profileAsked.clear(); lateNotes.clear(); latePending.clear(); lateWaiting = null; zapMap.clear(); articleTitles.clear(); reachMap.clear(); reachAsked.clear(); reachAskedAt.clear(); quotedMap.clear(); trustMap.clear(); session = null; loudLoad = true; void load() }
 
   const flat = (nodes: ThreadNode[]): Judged[] => nodes.flatMap((n) => [n.item, ...flat(n.children)])
