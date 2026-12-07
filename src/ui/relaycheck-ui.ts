@@ -79,6 +79,7 @@ function fix(p: RelayCheckProps, url: string, r: RelayReport): HTMLElement | nul
   if (s?.state === 'sending') return h('p', { class: 'status loading', role: 'status' }, h('span', {}, t(L, 'rcSending')))
   if (s?.state === 'done') return h('p', { class: s.ok === s.of ? 'good-line' : 'bad-line', role: 'status' }, t(L, 'rcSent', { ok: s.ok, of: s.of }))
   if (!p.onSendMissing || !r.holds || r.holds.found >= r.holds.of) return null
+  if (r.write && r.write.state !== 'accepted') return null // it refused the write test, or never answered it: sending notes would fail the same way
   return h('p', {}, h('button', { type: 'button', onClick: () => p.onSendMissing!(url) }, t(L, 'rcSendMissing', { n: r.holds.of - r.holds.found })))
 }
 
