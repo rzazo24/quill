@@ -20,7 +20,8 @@ export class PipelineError extends Error {
 
 /** `followBase`: the reader's follow list a follow-list change was built from (the policy checks the change against it). */
 export interface PipelineDeps { signer: SignerApi; publisher: Publisher; kv?: KV; now?: () => number; signTimeoutMs?: number; signal?: AbortSignal; followBase?: Event | null; profileBase?: Event; deleteTarget?: Event }
-export interface Published { event: Event; outcomes: Record<string, Outcome> }
+/** `outcomes`: the reader's own relays; `extra`: the relays where the people a reply or mention names read (sent as a courtesy, never retried). */
+export interface Published { event: Event; outcomes: Record<string, Outcome>; extra?: Record<string, Outcome> }
 
 const stampsOf = (kv: KV | undefined, key = 'signed'): number[] => { try { const v = JSON.parse(safeGet(kv, key) ?? '[]') as unknown; return Array.isArray(v) ? v.filter((x): x is number => typeof x === 'number') : [] } catch { return [] } }
 

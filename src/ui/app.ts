@@ -33,7 +33,7 @@ import { countNew, reactionTarget, groupReactions, groupReposts, loadActivity, m
 import { contextOf, loadGraphInfo, loadOwnLists, pendingGraph, type Session } from '../data/session.js'
 import { DEFAULT_RELAYS, memo, queryAuthors, type Fetcher } from '../net/fetcher.js'
 import { fromOutbox, inboxRelaysFor } from '../data/outbox.js'
-import { failedRelays, type Publisher } from '../net/publisher.js'
+import { failedRelays, type Outcome, type Publisher } from '../net/publisher.js'
 import { Delivery, DELAYS } from '../net/delivery.js'
 import { checkConfig, hostOf, PRESETS, translate as aiTranslate, underLimit, type AiConfig } from '../core/translate.js'
 import { backupFile, checkHeld, collectBackup, copyNotes, coverage, missedEvents, readBackup, scanNotes, snapshots, type CopyResult } from '../data/rescue.js'
@@ -1453,7 +1453,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
         // replies, mentions and reactions also go where the people they name read (their relay list's "read" relays), so they reach them even if they read nowhere else
         if (result && sendInbox && me && [1, COMMENT_KIND, 7].includes(result.event.kind)) {
           const extra = await inboxRelaysFor(fetcher, result.event, me, relays).catch(() => [] as string[])
-          if (extra.length) { const more = await publisher.publish(result.event, extra).catch(() => ({})); result = { ...result, outcomes: { ...result.outcomes, ...more } } }
+          if (extra.length) { const more: Record<string, Outcome> = await publisher.publish(result.event, extra).catch(() => ({})); result = { ...result, extra: Object.fromEntries(extra.map((u) => [u, more[u] ?? 'no answer from the relay'])) } } // kept apart: not the reader's relays, so not counted, not retried
         }
         step = null; fetcher.clear()
         if (result && delivery) { delivery.track(result.event, result.outcomes); setTimeout(() => void tickDelivery(), DELAYS[0]! + 1000) }
@@ -1734,14 +1734,14 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     const still = new Set(delivery.pending().find((p) => p.event.id === r.event.id)?.relays ?? [])
     const landed = failed.filter((u) => !still.has(u))
     if (!landed.length || result !== r) return
-    const now = { event: r.event, outcomes: { ...r.outcomes, ...Object.fromEntries(landed.map((u) => [u, 'ok'])) } }
+    const now = { ...r, outcomes: { ...r.outcomes, ...Object.fromEntries(landed.map((u) => [u, 'ok'])) } }
     result = now; draw()
     if (!failedRelays(now.outcomes).length) setTimeout(() => { if (result === now) { result = null; draw() } }, 5000)
   }
   async function retry(): Promise<void> {
     if (!result || !publisher || busy) return
     busy = true; step = 'sending'; draw()
-    try { const again = await publisher.publish(result.event, failedRelays(result.outcomes)); result = { event: result.event, outcomes: { ...result.outcomes, ...again } } } finally { busy = false; step = null; draw() }
+    try { const again = await publisher.publish(result.event, failedRelays(result.outcomes)); result = { ...result, outcomes: { ...result.outcomes, ...again } } } finally { busy = false; step = null; draw() }
   }
 
   /** Display names for some keys, asked of the relays only for the ones not known yet. */

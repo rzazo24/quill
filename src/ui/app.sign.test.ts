@@ -52,7 +52,7 @@ function fakeSigner(over: { pubkey?: string; signError?: string; saved?: boolean
 }
 const publisherFake = (outcomes: Record<string, string> = { 'wss://r1.example': 'ok', 'wss://r2.example': 'ok' }, delayMs = 0) => {
   const sent: { event: Event; only?: string[] }[] = []
-  const p: Publisher = { publish: async (event, only) => { if (delayMs) await new Promise((r) => setTimeout(r, delayMs)); sent.push({ event, only }); return only ? Object.fromEntries(only.map((u) => [u, 'ok'])) : outcomes } }
+  const p: Publisher = { publish: async (event, only) => { if (delayMs) await new Promise((r) => setTimeout(r, delayMs)); sent.push({ event, only }); return only ? Object.fromEntries(only.map((u) => [u, u.includes('friend') ? outcomes[u] ?? 'ok' : 'ok'])) : Object.fromEntries(Object.entries(outcomes).filter(([u]) => !u.includes('friend'))) } }
   return { p, sent }
 }
 
@@ -256,6 +256,12 @@ describe('sending where people read (inbox)', () => {
     expect(a.pub.sent).toHaveLength(2); expect(a.pub.sent[0]!.only).toBeUndefined()
     expect(a.pub.sent[1]!.event.id).toBe(a.pub.sent[0]!.event.id) // the same signed event, nothing signed again
     expect(a.pub.sent[1]!.only!.map((u) => u.replace(/\/$/, ''))).toEqual(['wss://friend-in.example', 'wss://friend-read.example'])
+  })
+  it('the relays where they read are not counted as yours: the card says "1 of 2" for your relays and lists them apart, never retried', async () => {
+    const sg = fakeSigner(); const a = boot({ signer: sg, pub: publisherFake({ 'wss://r1.example': 'ok', 'wss://r2.example': 'no answer from the relay', 'wss://friend-read.example': 'restricted: paid relay' }), events: [...world, friendList([['r', 'wss://friend-read.example', 'read']])] }); await tick(100); await connectClave(a, sg)
+    await react(a)
+    expect(a.text()).toContain('Published to 1 of 2 relays'); expect(a.text()).toContain('Also sent to 1 relays where the people you named read (0 took it')
+    expect(a.text()).toContain('✗ friend-read.example'); expect(a.text()).toContain('Quill will try again by itself over the next day: r2.example. You')
   })
   it('nothing extra when the friend already reads on one of your relays, or when the setting is off', async () => {
     const sg = fakeSigner(); const a = boot({ signer: sg, events: [...world, friendList([['r', 'wss://r1.example'], ['r', 'wss://friend-read.example', 'read']])] }); await tick(100); await connectClave(a, sg)
