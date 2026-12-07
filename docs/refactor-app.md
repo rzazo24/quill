@@ -70,11 +70,11 @@ From the most self-contained to the most entangled:
 4. **Batched queues** (`createArticleTitles`, `createZapQueue`, `createQuoteQueue`): each owns a map, a wanted set and a timer. They need `me`, `session`, `fetcher`, `ctx`, `settings`, `nameKeys` and `load`. `refresh` and `forgetAccount` clear the maps: each needs a `clear()`, called at the same place as today.
 5. **Publishing and retries** (`createPublishing`): `result`, `busy`, `step`, `signing`, `current`, `send`, `retry`, `tickDelivery`, the inbox extra. The hardest of the five: `result` and `busy` are read by `draw`, the composer, follow, delete, share, about and react; it should be the last of this list.
 
-Steps 3 to 5 are for the next passes.
+Steps 3 to 5 were done in the second pass. In step 5 the state (`result`, `busy`, `step`, `signing`, `current`) stays in `app.ts` and the controller reads and writes it through a small accessor: about 60 lines use `result`/`busy`, and it moves into the controller once the flows of step 7 have taken most of them.
 
 ## How to go on after that (proposal, not done)
 
-6. **Preferences** (`createPrefs`): the preference `let`s with their `change*` functions and `applyTheme`/`applyFont`. The changers call `load`/`draw`/`refresh`, which can be passed in. `view()`, `pageStamp()` and `drawNow` would read them through the returned object.
+6. **Preferences.** Done for **appearance** only (`createAppearance` in `ui/controllers/appearance.ts`: text size, scheme, festive themes, avatars, pictures by themselves, `applyTheme`/`applyFont`, their `change*`): the app reads them as `look.font`, `look.scheme`… The feed and filter preferences (`settings`, `words`, `interests`, `feedMode`, `followedTags`, `showReposts`, `readOutbox`, `sendInbox`, `clientTag`) are read in ~80 lines of `buildContent`, `load`, `view()` and the search: they go with the navigation core (step 10), not before, to avoid renaming them in lines that otherwise do not move.
 7. **Small flows**, one each: AI translation, NWC and zaps, follow/mute, delete, share, about editor, saved notes, drafts, Blossom photos, zap history, trust. Each needs `send`/`result` from step 5.
 8. **Mentions bookkeeping** (seen marks, followers, `poll`) and **reach**: shared with `buildContent` and `afterActivity`; extract together.
 9. **Search page**: self-contained in behaviour, but it reads `names`, `knownNotes`, `followedTags` and is placed by `drawNow`/`wideView`.

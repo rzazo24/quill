@@ -49,13 +49,14 @@ import { createRelayCheck } from './controllers/relay-check.js'
 import { createRescue } from './controllers/rescue.js'
 import { createArticleTitles, createQuoteQueue, createZapQueue } from './controllers/queues.js'
 import { createPublishing } from './controllers/publishing.js'
+import { createAppearance } from './controllers/appearance.js'
 import type { RelayReport } from '../net/relaycheck.js'
-import { ago, detectLang, problemText, setFestive, t, type Key, type Lang } from './i18n.js'
+import { ago, detectLang, problemText, t, type Key, type Lang } from './i18n.js'
 import { PAGE, POLL_KIND, type TranslationState, translationBox, renderRescue, renderArticle, renderContent, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
 import { reactionBar, renderSignArea, type Composer, type Flash, type FollowPanel, type Review } from './sign-ui.js'
 import { installHint, type Env } from './install.js'
 import { sprayersFrom } from '../core/spray.js'
-import { MAX_TAGS, parseTags, festiveOn, parseScheme, parseTheme, parseXmas, type Scheme, type ThemeChoice, type XmasChoice, parseAvatars, parseFeedMode, parseFont, parseLang, parseReposts, parseSettings, parseWords, safeGet, safeSet, type AvatarStyle, type FeedMode, type FontSize, type KV } from './store.js'
+import { MAX_TAGS, parseTags, parseFeedMode, parseLang, parseReposts, parseSettings, parseWords, safeGet, safeSet, type FeedMode, type KV } from './store.js'
 import { addRelay, parseRelays, removeRelay } from '../net/relays.js'
 import { listState, loadPublishedRelays, relayListTemplate } from '../data/relaylist.js'
 
@@ -114,7 +115,9 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   const delivery = publisher ? new Delivery({ publisher, fetcher: deps.fetcher, kv, now: deps.nowMs }) : null
   const defaultRelays = deps.relays ?? DEFAULT_RELAYS
   let relays = parseRelays(safeGet(kv, 'relays')) ?? defaultRelays
-  let font: FontSize = parseFont(safeGet(kv, 'font'))
+  // how the page looks (ui/controllers/appearance.ts): text size, scheme, festive themes, avatars, pictures by themselves
+  const look = createAppearance({ kv, root, nowMs: deps.nowMs, prefersLight: deps.prefersLight, reload: deps.reload, draw, load: () => void load() })
+  const { festive, halloween, christmas, applyTheme, applyFont, changeAvatars, changeAutoImages, changeRealAvatars, changeScheme, changeTheme, changeXmas, changeFont } = look
   let showReposts = parseReposts(safeGet(kv, 'reposts'))
   // photos in notes (Blossom): off unless turned on; uploads go to the writer's own servers (their kind 10063 list) or one chosen here
   let zapHistoryOpen = false, zapHistoryState: 'loading' | 'failed' | ZapEntry[] | null = null // read when the box is opened, again on each opening
@@ -150,11 +153,10 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   let clientTag = safeGet(kv, 'clientTag') !== '0' // say "published with Quill" (NIP-89 client tag) on notes, never on reactions: on unless turned off
   let readOutbox = parseReposts(safeGet(kv, 'outbox')) // on unless turned off ('0'), like reposts
   let sendInbox = parseReposts(safeGet(kv, 'inbox')) // the other half: what you send someone also goes where they read (on unless turned off)
-  let realAvatars = safeGet(kv, 'realAvatars') === '1' // off unless turned on
   const pictures = new Map<string, string>() // profile picture addresses, learnt with the names
   // a profile is asked for once per visit: a name kept from last time (the feed's cache) still needs its picture when real ones are on
   const profileAsked = new Set<string>()
-  const needsProfile = (k: string) => !profileAsked.has(k) && (!names.has(k) || realAvatars)
+  const needsProfile = (k: string) => !profileAsked.has(k) && (!names.has(k) || look.realAvatars)
   // the reader's wallet for zaps (NWC): its connection string is kept ONLY on this device, per account; `nwcState` is what Settings shows of a test
   let nwcState: { testing: true } | { balance: number | null } | { error: string } | null = null
   let nwcError: string | null = null
@@ -162,17 +164,10 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   let zapFlow: ZapFlow | null = null
   // notes from people's own relays that came while the reader was further down the page: a button at the top says how many, and brings them in
   let lateWaiting: { key: string; paneId: 'following' | 'detail' | null; n: number; ids: Set<string>; show: () => void } | null = null
-  let autoImages = safeGet(kv, 'autoImages') === '1' // off unless chosen: a picture tells its site the reader's IP address
   let profileMode: 'notes' | 'replies' = 'notes' // what an account's page shows
-  let avatarStyle: AvatarStyle = parseAvatars(safeGet(kv, 'avatars'))
   let feedMode: FeedMode = parseFeedMode(safeGet(kv, 'feed'))
   let followedTags: string[] = parseTags(safeGet(kv, 'tags'))
   if (feedMode === 'tags' && !followedTags.length) feedMode = 'follows'
-  let scheme: Scheme = parseScheme(safeGet(kv, 'scheme'))
-  let themeChoice: ThemeChoice = parseTheme(safeGet(kv, 'theme')) // null: never chosen, so the season decides
-  let xmasChoice: XmasChoice = parseXmas(safeGet(kv, 'xmas')) // the same for the Christmas theme
-  const festive = () => festiveOn(themeChoice, xmasChoice, new Date(deps.nowMs?.() ?? Date.now()))
-  const halloween = () => festive() === 'halloween', christmas = () => festive() === 'christmas'
   let relayError: string | null = null
   const probes = new Map<string, 'testing' | 'up' | 'down'>()
   // "Your notes, safe" (Settings): the check, the copy and the file
@@ -202,16 +197,6 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   const helpOpen = new Set<string>(['about']) // which Help sections are unfolded
   let adoptTried = false // the published list becomes this device's list at most once per page load, and only if the reader never chose one here
   deps.setRelays?.(relays)
-  const applyTheme = () => {
-    const on = festive(), doc = root.ownerDocument
-    if (on) doc.documentElement.setAttribute('data-theme', on); else doc.documentElement.removeAttribute('data-theme')
-    const light = !on && (scheme === 'light' || (scheme === 'auto' && !!deps.prefersLight?.())) // the festive themes are dark, whatever the scheme
-    if (light) doc.documentElement.setAttribute('data-scheme', 'light'); else doc.documentElement.removeAttribute('data-scheme')
-    // the browser's toolbar takes the page background (--bg); the installed iPhone app keeps what index.html says (it follows the system's mode)
-    for (const m of doc.querySelectorAll('meta[name=theme-color]')) m.setAttribute('content', on === 'halloween' ? '#0f0a16' : on === 'christmas' ? '#0a1410' : light ? '#f5f7f9' : '#0b0f16')
-    setFestive(on)
-  }
-  const applyFont = () => root.ownerDocument.documentElement.setAttribute('data-font', font)
   applyFont(); applyTheme()
   let lang: Lang = parseLang(safeGet(kv, 'lang')) ?? detectLang(deps.languages)
   let settings: Settings = parseSettings(safeGet(kv, 'settings'))
@@ -276,7 +261,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   const KEPT_PAGES = new Set(['following', 'me', 'user', 'people', 'saved', 'pick']) // not Mentions: what is new there is worked out on every visit
   const pageCache = new Map<string, { body: HTMLElement; scroll: number; at: number; stamp: string }>()
   // what changes how a list is drawn: a kept page is only shown again if none of it changed (a signer connected, the language, the avatars…)
-  const pageStamp = () => JSON.stringify([signer?.state ?? '', signer?.pubkey ?? '', lang, avatarStyle, realAvatars, autoImages, showReposts, readOutbox, settings, !!nwcOf()])
+  const pageStamp = () => JSON.stringify([signer?.state ?? '', signer?.pubkey ?? '', lang, look.avatarStyle, look.realAvatars, look.autoImages, showReposts, readOutbox, settings, !!nwcOf()])
   let restoreScroll: number | null = null
   let goToNote: string | null = null // a thread opened at one of its replies (from Mentions, say): once it is drawn, it is brought into view
   // the reader's finger or a page still gliding: drawing then would swap the scrolling <main> under them and stop the scroll (on iOS, every time)
@@ -348,7 +333,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   /** The notes on screen are not drawn again for this: each copy of the note gets its translation box put in, swapped or taken out. */
   const retranslate = (e: NostrEvent) => { for (const body of root.querySelectorAll(`article.note[data-id="${e.id}"] .body`)) { const old = body.nextElementSibling?.classList.contains('translation') ? body.nextElementSibling : null; const box = translationBox(e, view()); if (old && box) old.replaceWith(box); else if (old) old.remove(); else if (box) body.after(box) } }
   const rebar = (e: NostrEvent) => { for (const old of root.querySelectorAll(`article.note[data-id="${e.id}"] .actions`)) old.replaceWith(barFor(e)) }
-  const view = (): View => ({ pages: listPages, lang, names, photoServersOf, actions: signer ? actions : undefined, nowMs: deps.nowMs?.(), avatars: avatarStyle, followedTags, halloween: halloween(), christmas: christmas(), reach: (id: string) => reachMap.get(id), wantReach, ...(aiCfg ? { translate: (e: NostrEvent, a?: 'go' | 'cancel' | 'hide') => void translateNote(e, a), translation: (id: string) => translations.get(id) } : {}), ...(deps.avatarProxy ? { emoji: (u: string) => `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=48` } : {}), picture: (pk: string, px: number) => { const u = realAvatars && (pk === me || !!session?.follows.has(pk)) ? pictures.get(pk) : undefined; return u && deps.avatarProxy ? `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=${px}` : u }, zapsOf: (id: string) => { const z = zapMap.get(id); if (z === undefined) wantZaps(id); return z ?? undefined }, quoted: (id: string) => quotedMap.get(id), wantQuote, suggestPeople: (word: string) => (session ? matchPeople(names, word, ctx(), 50).filter((p) => fold(p.name).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(fold(word)))).slice(0, 5) : []), articleTitle: (pk: string, d: string) => (articleTitles.has(`${pk}:${d}`) ? articleTitles.get(`${pk}:${d}`) ?? null : undefined), wantArticle, ...(me ? { saved: { has: (id: string) => savedNotes().some((x) => x.event.id === id), toggle: toggleSaved } } : {}), seen: rememberNotes, interests, deleted: deletedIds(), ...(me ? { self: me } : {}), ...(signer?.state === 'connected' && me ? { mute: (pk: string) => { if (pk !== me) void startFollow(pk, session?.muted.has(pk) ? 'unmute' : 'mute') }, isMuted: (pk: string) => !!session?.muted.has(pk), deleteNote: (e: NostrEvent) => { if (e.pubkey === me && e.kind === 1) { deleteConfirm = e; draw() } } } : {}), autoImages: (pk: string) => autoImages && !!session?.follows.has(pk), copy: (x) => deps.copy?.(x), hints: relays.slice(0, 2), ...(markFrom !== null ? { isNew: (e: NostrEvent) => e.created_at > markFrom! } : {}) })
+  const view = (): View => ({ pages: listPages, lang, names, photoServersOf, actions: signer ? actions : undefined, nowMs: deps.nowMs?.(), avatars: look.avatarStyle, followedTags, halloween: halloween(), christmas: christmas(), reach: (id: string) => reachMap.get(id), wantReach, ...(aiCfg ? { translate: (e: NostrEvent, a?: 'go' | 'cancel' | 'hide') => void translateNote(e, a), translation: (id: string) => translations.get(id) } : {}), ...(deps.avatarProxy ? { emoji: (u: string) => `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=48` } : {}), picture: (pk: string, px: number) => { const u = look.realAvatars && (pk === me || !!session?.follows.has(pk)) ? pictures.get(pk) : undefined; return u && deps.avatarProxy ? `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=${px}` : u }, zapsOf: (id: string) => { const z = zapMap.get(id); if (z === undefined) wantZaps(id); return z ?? undefined }, quoted: (id: string) => quotedMap.get(id), wantQuote, suggestPeople: (word: string) => (session ? matchPeople(names, word, ctx(), 50).filter((p) => fold(p.name).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(fold(word)))).slice(0, 5) : []), articleTitle: (pk: string, d: string) => (articleTitles.has(`${pk}:${d}`) ? articleTitles.get(`${pk}:${d}`) ?? null : undefined), wantArticle, ...(me ? { saved: { has: (id: string) => savedNotes().some((x) => x.event.id === id), toggle: toggleSaved } } : {}), seen: rememberNotes, interests, deleted: deletedIds(), ...(me ? { self: me } : {}), ...(signer?.state === 'connected' && me ? { mute: (pk: string) => { if (pk !== me) void startFollow(pk, session?.muted.has(pk) ? 'unmute' : 'mute') }, isMuted: (pk: string) => !!session?.muted.has(pk), deleteNote: (e: NostrEvent) => { if (e.pubkey === me && e.kind === 1) { deleteConfirm = e; draw() } } } : {}), autoImages: (pk: string) => look.autoImages && !!session?.follows.has(pk), copy: (x) => deps.copy?.(x), hints: relays.slice(0, 2), ...(markFrom !== null ? { isNew: (e: NostrEvent) => e.created_at > markFrom! } : {}) })
   // "Same reply to many people": the recent notes of accounts that reply or mention the reader (or come through a followed #tag), looked at once each
   const sameToMany = new Map<string, number>(), sprayLooked = new Set<string>()
   let sprayBusy = false
@@ -1139,20 +1124,10 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     else if (parseRoute(deps.location.hash).name === 'following') body = waiting
     draw(); void load()
   }
-  function changeAvatars(a: AvatarStyle): void { avatarStyle = a; safeSet(kv, 'avatars', a === 'initials' ? null : a); void load() } // the cards are built once and kept: they are rebuilt with the new pictures
-  function changeAutoImages(on: boolean): void { autoImages = on; safeSet(kv, 'autoImages', on ? '1' : null); draw() }
   function changeClientTag(on: boolean): void { clientTag = on; safeSet(kv, 'clientTag', on ? null : '0'); draw() }
   function changeReposts(on: boolean): void { showReposts = on; safeSet(kv, 'reposts', on ? null : '0'); void load() }
-  function changeRealAvatars(on: boolean): void { realAvatars = on; safeSet(kv, 'realAvatars', on ? '1' : null); draw(); void load() }
   function changeOutbox(on: boolean): void { readOutbox = on; safeSet(kv, 'outbox', on ? null : '0'); void load() }
   function changeInbox(on: boolean): void { sendInbox = on; safeSet(kv, 'inbox', on ? null : '0'); draw() }
-  // The installed iPhone app paints the strip under the status bar once, when it opens, and keeps that colour after a change of theme (a dark strip over
-  // a light page until it is reopened). So there a new theme reloads the page, which is what reopening does. In a browser it changes in place.
-  const reloadIfInstalled = () => { const w = root.ownerDocument.defaultView as (Window & { navigator: Navigator & { standalone?: boolean } }) | null; if (w && (w.matchMedia?.('(display-mode: standalone)').matches || w.navigator.standalone === true)) deps.reload?.() }
-  function changeScheme(x: Scheme): void { scheme = x; safeSet(kv, 'scheme', x === 'dark' ? null : x); applyTheme(); draw(); reloadIfInstalled() }
-  function changeTheme(on: boolean): void { themeChoice = on ? 'halloween' : 'default'; safeSet(kv, 'theme', themeChoice); if (on && xmasChoice === 'christmas') { xmasChoice = null; safeSet(kv, 'xmas', null) } applyTheme(); draw(); reloadIfInstalled() } // an explicit choice, kept, wins over the season (one festive theme at a time: the other goes back to its season)
-  function changeXmas(on: boolean): void { xmasChoice = on ? 'christmas' : 'default'; safeSet(kv, 'xmas', xmasChoice); if (on && themeChoice === 'halloween') { themeChoice = null; safeSet(kv, 'theme', null) } applyTheme(); draw(); reloadIfInstalled() }
-  function changeFont(f: FontSize): void { font = f; safeSet(kv, 'font', f); applyFont(); draw() }
   /** A new relay list: stored, handed to the network code, and everything is read again from it. */
   function changeRelays(list: string[]): void {
     relays = list; relayError = null; probes.clear()
@@ -1736,7 +1711,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     const content: (HTMLElement | null)[] = route.name === 'help' ? [signArea, helpPage]
       : !me ? [...(route.name === 'note' && guestBody ? [guestBody] : []), loginForm, signArea, route.name === 'note' ? null : guestPick]
       : route.name === 'settings' && route.focus === 'relays' ? [renderRelayCheck({ lang, relays, ...relayCheck.props(), nowMs: deps.nowMs?.() ?? Date.now(), back: backLink() })]
-      : route.name === 'settings' ? [signArea, renderPrefs({ zapHistory: { open: zapHistoryOpen, state: zapHistoryState, onToggle: (o: boolean) => { zapHistoryOpen = o; if (o) void loadZapHistory(); else draw() } }, ...(signer ? { photos: { on: photosOn, listed: myBlossom ?? [], chosen: photoServer, suggested: SUGGESTED_SERVERS, onToggle: setPhotos, onChoose: choosePhotoServer, draft: blossomDraft, ...(signer.state === 'connected' ? { onPublishList: () => void publishPhotoList(), onDraft: (l: string[]) => { blossomDraft = JSON.stringify(l) === JSON.stringify(myBlossom) ? null : l; draw() }, onPublishDraft: () => void publishPhotoDraft() } : {}) } } : {}), font, avatars: avatarStyle, sampleKey: me!, onAvatars: changeAvatars, realAvatars, onRealAvatars: changeRealAvatars, scheme, onScheme: changeScheme, halloween: halloween(), onHalloween: changeTheme, christmas: christmas(), onChristmas: changeXmas, autoImages, onAutoImages: changeAutoImages, interests, onInterests: changeInterests, reposts: showReposts, onReposts: changeReposts, clientTag, onClientTag: changeClientTag, outbox: readOutbox, ...(signer ? { inbox: sendInbox, onInbox: changeInbox } : {}), onOutbox: changeOutbox, nwc: { relay: nwcOf()?.relays[0] ?? null, state: nwcState, error: nwcError, canSign: signer?.state === 'connected' }, onNwcSave: saveNwc, onNwcRemove: removeNwc, onNwcTest: () => void testNwc(), ai: { to: aiTo, saved: aiCfg ? { host: hostOf(aiCfg.base), model: aiCfg.model } : null, state: aiState, error: aiError, presets: PRESETS }, onAiTo: changeAiTo, onAiSave: saveAi, onAiTest: () => void testAi(), onAiRemove: removeAi, relays, isDefault: sameList(relays, defaultRelays), error: relayError, probe: probes, onFont: changeFont, onAdd: onAddRelay, onRemove: (u) => changeRelays(removeRelay(relays, u)), onTest: onTestRelay, onReset: () => changeRelays(defaultRelays),
+      : route.name === 'settings' ? [signArea, renderPrefs({ zapHistory: { open: zapHistoryOpen, state: zapHistoryState, onToggle: (o: boolean) => { zapHistoryOpen = o; if (o) void loadZapHistory(); else draw() } }, ...(signer ? { photos: { on: photosOn, listed: myBlossom ?? [], chosen: photoServer, suggested: SUGGESTED_SERVERS, onToggle: setPhotos, onChoose: choosePhotoServer, draft: blossomDraft, ...(signer.state === 'connected' ? { onPublishList: () => void publishPhotoList(), onDraft: (l: string[]) => { blossomDraft = JSON.stringify(l) === JSON.stringify(myBlossom) ? null : l; draw() }, onPublishDraft: () => void publishPhotoDraft() } : {}) } } : {}), font: look.font, avatars: look.avatarStyle, sampleKey: me!, onAvatars: changeAvatars, realAvatars: look.realAvatars, onRealAvatars: changeRealAvatars, scheme: look.scheme, onScheme: changeScheme, halloween: halloween(), onHalloween: changeTheme, christmas: christmas(), onChristmas: changeXmas, autoImages: look.autoImages, onAutoImages: changeAutoImages, interests, onInterests: changeInterests, reposts: showReposts, onReposts: changeReposts, clientTag, onClientTag: changeClientTag, outbox: readOutbox, ...(signer ? { inbox: sendInbox, onInbox: changeInbox } : {}), onOutbox: changeOutbox, nwc: { relay: nwcOf()?.relays[0] ?? null, state: nwcState, error: nwcError, canSign: signer?.state === 'connected' }, onNwcSave: saveNwc, onNwcRemove: removeNwc, onNwcTest: () => void testNwc(), ai: { to: aiTo, saved: aiCfg ? { host: hostOf(aiCfg.base), model: aiCfg.model } : null, state: aiState, error: aiError, presets: PRESETS }, onAiTo: changeAiTo, onAiSave: saveAi, onAiTest: () => void testAi(), onAiRemove: removeAi, relays, isDefault: sameList(relays, defaultRelays), error: relayError, probe: probes, onFont: changeFont, onAdd: onAddRelay, onRemove: (u) => changeRelays(removeRelay(relays, u)), onTest: onTestRelay, onReset: () => changeRelays(defaultRelays),
         list: { state: listState(published, relays), publishedCount: published?.length ?? 0, canSign: signer?.state === 'connected', confirming: confirmingList },
         onAskPublish: () => { confirmingList = true; draw() }, onCancelPublish: () => { confirmingList = false; draw() }, onPublish: () => void publishList(), onUsePublished: () => { if (published) changeRelays(published) } }, view()), renderRescue(rescueCtl.props(), view()), renderSettings({ settings, words, graph: session ? { ...session.graphInfo, loaded: session.graphInfo.graph.loaded } : null, onSettings: changeSettings, onWords: changeWords }, view())]
       : isWide ? [wideView(route, signArea, signOut)]
@@ -1805,7 +1780,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
   for (const end of ['touchend', 'touchcancel']) root.addEventListener(end, () => { if (dragging) { dragging = false; scrolledAt = Date.now() } }, { passive: true })
   root.addEventListener('scroll', () => { if (Date.now() - drawnAt > 150) scrolledAt = Date.now() }, { passive: true, capture: true }) // (not the scroll a draw itself puts back)
   deps.onHash(() => { void load('route') })
-  deps.onSchemeChange?.(() => { if (scheme === 'auto') { applyTheme(); draw() } })
+  deps.onSchemeChange?.(() => { if (look.scheme === 'auto') { applyTheme(); draw() } })
   deps.onWide?.(() => { shownRoute = ''; barsHidden = false; root.classList.remove('bars-hidden'); void load() })
   // Coming back to the app after a while (an installed app stays alive in the background): show fresh notes, not what was there hours ago.
   // back from the background: a phone may have cut the relay connections meanwhile, so fresh ones, and a look at what is new right away
