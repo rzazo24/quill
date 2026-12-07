@@ -35,7 +35,7 @@ import { DEFAULT_RELAYS, memo, queryAuthors, type Fetcher } from '../net/fetcher
 import { fromOutbox } from '../data/outbox.js'
 import { failedRelays, type Publisher } from '../net/publisher.js'
 import { Delivery } from '../net/delivery.js'
-import { checkConfig, hostOf, PRESETS, translate as aiTranslate, underLimit, type AiConfig } from '../core/translate.js'
+import { hostOf, PRESETS } from '../core/translate.js'
 import { isLockedError } from '../sign/signer.js'
 import { PipelineError, signOnly, type Published, type SignerApi, type Step } from '../sign/pipeline.js'
 import { newestPerAuthor } from '../data/lists.js'
@@ -50,9 +50,10 @@ import { createRescue } from './controllers/rescue.js'
 import { createArticleTitles, createQuoteQueue, createZapQueue } from './controllers/queues.js'
 import { createPublishing } from './controllers/publishing.js'
 import { createAppearance } from './controllers/appearance.js'
+import { createTranslation } from './controllers/translation.js'
 import type { RelayReport } from '../net/relaycheck.js'
 import { ago, detectLang, problemText, t, type Key, type Lang } from './i18n.js'
-import { PAGE, POLL_KIND, type TranslationState, translationBox, renderRescue, renderArticle, renderContent, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
+import { PAGE, POLL_KIND, translationBox, renderRescue, renderArticle, renderContent, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
 import { reactionBar, renderSignArea, type Composer, type Flash, type FollowPanel, type Review } from './sign-ui.js'
 import { installHint, type Env } from './install.js'
 import { sprayersFrom } from '../core/spray.js'
@@ -333,7 +334,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   /** The notes on screen are not drawn again for this: each copy of the note gets its translation box put in, swapped or taken out. */
   const retranslate = (e: NostrEvent) => { for (const body of root.querySelectorAll(`article.note[data-id="${e.id}"] .body`)) { const old = body.nextElementSibling?.classList.contains('translation') ? body.nextElementSibling : null; const box = translationBox(e, view()); if (old && box) old.replaceWith(box); else if (old) old.remove(); else if (box) body.after(box) } }
   const rebar = (e: NostrEvent) => { for (const old of root.querySelectorAll(`article.note[data-id="${e.id}"] .actions`)) old.replaceWith(barFor(e)) }
-  const view = (): View => ({ pages: listPages, lang, names, photoServersOf, actions: signer ? actions : undefined, nowMs: deps.nowMs?.(), avatars: look.avatarStyle, followedTags, halloween: halloween(), christmas: christmas(), reach: (id: string) => reachMap.get(id), wantReach, ...(aiCfg ? { translate: (e: NostrEvent, a?: 'go' | 'cancel' | 'hide') => void translateNote(e, a), translation: (id: string) => translations.get(id) } : {}), ...(deps.avatarProxy ? { emoji: (u: string) => `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=48` } : {}), picture: (pk: string, px: number) => { const u = look.realAvatars && (pk === me || !!session?.follows.has(pk)) ? pictures.get(pk) : undefined; return u && deps.avatarProxy ? `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=${px}` : u }, zapsOf: (id: string) => { const z = zapMap.get(id); if (z === undefined) wantZaps(id); return z ?? undefined }, quoted: (id: string) => quotedMap.get(id), wantQuote, suggestPeople: (word: string) => (session ? matchPeople(names, word, ctx(), 50).filter((p) => fold(p.name).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(fold(word)))).slice(0, 5) : []), articleTitle: (pk: string, d: string) => (articleTitles.has(`${pk}:${d}`) ? articleTitles.get(`${pk}:${d}`) ?? null : undefined), wantArticle, ...(me ? { saved: { has: (id: string) => savedNotes().some((x) => x.event.id === id), toggle: toggleSaved } } : {}), seen: rememberNotes, interests, deleted: deletedIds(), ...(me ? { self: me } : {}), ...(signer?.state === 'connected' && me ? { mute: (pk: string) => { if (pk !== me) void startFollow(pk, session?.muted.has(pk) ? 'unmute' : 'mute') }, isMuted: (pk: string) => !!session?.muted.has(pk), deleteNote: (e: NostrEvent) => { if (e.pubkey === me && e.kind === 1) { deleteConfirm = e; draw() } } } : {}), autoImages: (pk: string) => look.autoImages && !!session?.follows.has(pk), copy: (x) => deps.copy?.(x), hints: relays.slice(0, 2), ...(markFrom !== null ? { isNew: (e: NostrEvent) => e.created_at > markFrom! } : {}) })
+  const view = (): View => ({ pages: listPages, lang, names, photoServersOf, actions: signer ? actions : undefined, nowMs: deps.nowMs?.(), avatars: look.avatarStyle, followedTags, halloween: halloween(), christmas: christmas(), reach: (id: string) => reachMap.get(id), wantReach, ...(ai.cfg ? { translate: (e: NostrEvent, a?: 'go' | 'cancel' | 'hide') => void translateNote(e, a), translation: (id: string) => translations.get(id) } : {}), ...(deps.avatarProxy ? { emoji: (u: string) => `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=48` } : {}), picture: (pk: string, px: number) => { const u = look.realAvatars && (pk === me || !!session?.follows.has(pk)) ? pictures.get(pk) : undefined; return u && deps.avatarProxy ? `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=${px}` : u }, zapsOf: (id: string) => { const z = zapMap.get(id); if (z === undefined) wantZaps(id); return z ?? undefined }, quoted: (id: string) => quotedMap.get(id), wantQuote, suggestPeople: (word: string) => (session ? matchPeople(names, word, ctx(), 50).filter((p) => fold(p.name).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(fold(word)))).slice(0, 5) : []), articleTitle: (pk: string, d: string) => (articleTitles.has(`${pk}:${d}`) ? articleTitles.get(`${pk}:${d}`) ?? null : undefined), wantArticle, ...(me ? { saved: { has: (id: string) => savedNotes().some((x) => x.event.id === id), toggle: toggleSaved } } : {}), seen: rememberNotes, interests, deleted: deletedIds(), ...(me ? { self: me } : {}), ...(signer?.state === 'connected' && me ? { mute: (pk: string) => { if (pk !== me) void startFollow(pk, session?.muted.has(pk) ? 'unmute' : 'mute') }, isMuted: (pk: string) => !!session?.muted.has(pk), deleteNote: (e: NostrEvent) => { if (e.pubkey === me && e.kind === 1) { deleteConfirm = e; draw() } } } : {}), autoImages: (pk: string) => look.autoImages && !!session?.follows.has(pk), copy: (x) => deps.copy?.(x), hints: relays.slice(0, 2), ...(markFrom !== null ? { isNew: (e: NostrEvent) => e.created_at > markFrom! } : {}) })
   // "Same reply to many people": the recent notes of accounts that reply or mention the reader (or come through a followed #tag), looked at once each
   const sameToMany = new Map<string, number>(), sprayLooked = new Set<string>()
   let sprayBusy = false
@@ -919,65 +920,10 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
   const zapNet = deps.zapNet ?? { getJson, nwc: (c: NwcConnection, m: NwcMethod, params?: Record<string, unknown>) => nwcCall(c, m, params) }
   const nwcKey = () => `nwc:${me}`
   const nwcOf = (): NwcConnection | null => (me ? parseNwc(safeGet(kv, nwcKey()) ?? '') : null)
-  // Translating notes with the reader's own AI key (core/translate.ts). Off until set up; the key stays in this device's storage only.
-  const aiStored = (): AiConfig | null => { try { const c = checkConfig(JSON.parse(safeGet(kv, 'ai') ?? 'null') ?? {}); return 'ok' in c ? c.ok : null } catch { return null } }
-  // the language to read translations in: its own setting (the interface may be in English while you would rather read in Spanish), by default the browser's
-  let aiTo: Lang = parseLang(safeGet(kv, 'aiTo')) ?? detectLang(deps.languages)
-  let aiCfg = aiStored(), aiState: { testing: true } | { error: string } | { ok: string } | null = null, aiError: string | null = null
-  const translations = new Map<string, TranslationState>()
-  const aiFetch = deps.aiFetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a))
-  const today = () => new Date(deps.nowMs?.() ?? Date.now()).toISOString().slice(0, 10)
-  function saveAi(c: { base: string; model: string; key: string }): void {
-    const r = checkConfig(c)
-    if ('error' in r) { aiError = t(lang, r.error === 'base' ? 'aiBadBase' : r.error === 'model' ? 'aiBadModel' : 'aiBadKey'); return draw() }
-    aiCfg = r.ok; aiError = null; aiState = null; safeSet(kv, 'ai', JSON.stringify(r.ok)); safeSet(kv, 'aiConsent', null); draw(); void testAi()
-  }
-  function changeAiTo(l: Lang): void { aiTo = l; safeSet(kv, 'aiTo', l); translations.clear(); draw() }
-  function removeAi(): void { aiCfg = null; aiState = null; aiError = null; translations.clear(); safeSet(kv, 'ai', null); safeSet(kv, 'aiConsent', null); draw() }
-  async function testAi(): Promise<void> {
-    if (!aiCfg) return
-    aiState = { testing: true }; draw()
-    const r = await aiTranslate(aiCfg, aiTo === 'es' ? 'Hello, world!' : '¡Hola, mundo!', aiTo, aiFetch)
-    aiState = 'text' in r ? { ok: r.text.slice(0, 80) } : { error: r.error }; draw()
-  }
-  /** The "…" asked to translate a note (no action), or the reader answered in its box. The first time with a provider, it asks before sending. */
-  async function translateNote(e: NostrEvent, action?: 'go' | 'cancel' | 'hide'): Promise<void> {
-    if (!aiCfg) return
-    if (action === 'cancel' || action === 'hide') { translations.delete(e.id); return retranslate(e) }
-    if (!action && safeGet(kv, 'aiConsent') !== aiCfg.base) { translations.set(e.id, { state: 'consent', host: hostOf(aiCfg.base) }); return retranslate(e) }
-    if (action === 'go') safeSet(kv, 'aiConsent', aiCfg.base)
-    const count = underLimit(safeGet(kv, 'aiCount'), today())
-    if (!count.ok) { translations.set(e.id, { state: 'error', error: t(lang, 'translateLimit') }); return retranslate(e) }
-    safeSet(kv, 'aiCount', count.next)
-    const cfg = aiCfg
-    translations.set(e.id, { state: 'loading' }); retranslate(e)
-    const r = await aiTranslate(cfg, e.content, aiTo, aiFetch)
-    if (!translations.has(e.id)) return // hidden meanwhile
-    translations.set(e.id, 'text' in r ? { state: 'done', text: r.text, host: hostOf(cfg.base), model: cfg.model } : { state: 'error', error: r.error }); retranslate(e)
-  }
+  // Translating notes with the reader's own AI key (ui/controllers/translation.ts). Off until set up; the key stays in this device's storage only.
+  const ai = createTranslation({ kv, languages: deps.languages, aiFetch: deps.aiFetch, nowMs: deps.nowMs, lang: () => lang, draw, retranslate: (e) => retranslate(e), composer: () => composer, review: () => review, writeDraft: (c, text) => writeDraft(draftKey(c), text), doReview: () => doReview() })
+  const { translations, saveAi, changeAiTo, removeAi, testAi, translateNote, translateDraft, undoTranslate } = ai
 
-  /** Translating the draft from the review: the translation replaces the composer's text (so mentions and hashtags are worked out again) and the
-   *  review is made again from it. The reader's own words stay at hand until they publish or leave. */
-  let draftTr: { for: Composer; busy: boolean; error?: string; original?: string } | null = null
-  async function translateDraft(to: 'en' | 'es'): Promise<void> {
-    const c = composer
-    if (!aiCfg || !c || !review || draftTr?.busy) return
-    const count = underLimit(safeGet(kv, 'aiCount'), today())
-    const original = draftTr?.for === c ? draftTr.original : undefined
-    if (!count.ok) { draftTr = { for: c, busy: false, error: t(lang, 'translateLimit'), ...(original !== undefined ? { original } : {}) }; return draw() }
-    safeSet(kv, 'aiCount', count.next)
-    draftTr = { for: c, busy: true, ...(original !== undefined ? { original } : {}) }; draw()
-    const r = await aiTranslate(aiCfg, c.text, to, aiFetch)
-    if (composer !== c) return // left meanwhile
-    if ('error' in r) { draftTr = { for: c, busy: false, error: r.error, ...(original !== undefined ? { original } : {}) }; return draw() }
-    draftTr = { for: c, busy: false, original: original ?? c.text }
-    c.text = r.text; writeDraft(draftKey(c), r.text); doReview()
-  }
-  function undoTranslate(): void {
-    const c = composer
-    if (!c || draftTr?.for !== c || draftTr.original === undefined) return
-    c.text = draftTr.original; writeDraft(draftKey(c), c.text); draftTr = null; doReview()
-  }
 
   function saveNwc(text: string): void {
     const c = parseNwc(text)
@@ -1687,7 +1633,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
       h('details', { class: 'newcomer' }, h('summary', {}, t(lang, 'newTitle')), h('ol', {}, h('li', {}, t(lang, 'newStep1')), h('li', {}, t(lang, 'newStep2')), h('li', {}, t(lang, 'newStep3')))),
       loginError ? h('p', { class: 'error', role: 'alert' }, loginError) : null)
     const signArea = signer ? renderSignArea({
-      emojiPicker: isWide, photos: photosOn && photoServers().length > 0 && signer.state === 'connected', signer: signer.state, extension: !!signer.hasExtension?.(), who: who() || (signer.pubkey ? shortNpub(signer.pubkey) : null), connect, connectOpen, zapFlow, flash, composer, review, step, result, ...(aiCfg && composer && review ? { draftTranslate: { host: hostOf(aiCfg.base), busy: draftTr?.for === composer && draftTr.busy, canUndo: draftTr?.for === composer && draftTr.original !== undefined, ...(draftTr?.for === composer && draftTr.error ? { error: draftTr.error } : {}) } } : {}), relays, bunkerText, linkOpen, confirmDisconnect: confirmingDisconnect, shareConfirm, deleteConfirm, followPanel: followPanel(),
+      emojiPicker: isWide, photos: photosOn && photoServers().length > 0 && signer.state === 'connected', signer: signer.state, extension: !!signer.hasExtension?.(), who: who() || (signer.pubkey ? shortNpub(signer.pubkey) : null), connect, connectOpen, zapFlow, flash, composer, review, step, result, ...(ai.cfg && composer && review ? { draftTranslate: { host: hostOf(ai.cfg.base), busy: ai.draft?.for === composer && ai.draft.busy, canUndo: ai.draft?.for === composer && ai.draft.original !== undefined, ...(ai.draft?.for === composer && ai.draft.error ? { error: ai.draft.error } : {}) } } : {}), relays, bunkerText, linkOpen, confirmDisconnect: confirmingDisconnect, shareConfirm, deleteConfirm, followPanel: followPanel(),
     }, {
       openConnect, startLink, pasteBunker: () => void pasteBunker(), useExtension: () => void useExtension(), cancelConnect, bunker: (x) => void bunker(x), dismissFlash: () => { flash = null; draw() }, confirmFollow: () => void confirmFollow(), acceptList, cancelFollow: () => { followFlow = null; draw() }, confirmShare: () => void share(), startQuote: () => { if (shareConfirm) startQuote(shareConfirm) }, cancelShare: () => { shareConfirm = null; draw() }, confirmDelete: () => void deleteNote(), cancelDelete: () => { deleteConfirm = null; draw() }, askDisconnect: () => { confirmingDisconnect = true; draw() }, cancelDisconnect: () => { confirmingDisconnect = false; draw() },
       disconnect: () => { confirmingDisconnect = false; void signer.disconnect(); composer = review = result = null; flash = null; draw() }, copy: (x) => { deps.copy?.(x); say('info', t(lang, 'copied')); draw() },
@@ -1711,7 +1657,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     const content: (HTMLElement | null)[] = route.name === 'help' ? [signArea, helpPage]
       : !me ? [...(route.name === 'note' && guestBody ? [guestBody] : []), loginForm, signArea, route.name === 'note' ? null : guestPick]
       : route.name === 'settings' && route.focus === 'relays' ? [renderRelayCheck({ lang, relays, ...relayCheck.props(), nowMs: deps.nowMs?.() ?? Date.now(), back: backLink() })]
-      : route.name === 'settings' ? [signArea, renderPrefs({ zapHistory: { open: zapHistoryOpen, state: zapHistoryState, onToggle: (o: boolean) => { zapHistoryOpen = o; if (o) void loadZapHistory(); else draw() } }, ...(signer ? { photos: { on: photosOn, listed: myBlossom ?? [], chosen: photoServer, suggested: SUGGESTED_SERVERS, onToggle: setPhotos, onChoose: choosePhotoServer, draft: blossomDraft, ...(signer.state === 'connected' ? { onPublishList: () => void publishPhotoList(), onDraft: (l: string[]) => { blossomDraft = JSON.stringify(l) === JSON.stringify(myBlossom) ? null : l; draw() }, onPublishDraft: () => void publishPhotoDraft() } : {}) } } : {}), font: look.font, avatars: look.avatarStyle, sampleKey: me!, onAvatars: changeAvatars, realAvatars: look.realAvatars, onRealAvatars: changeRealAvatars, scheme: look.scheme, onScheme: changeScheme, halloween: halloween(), onHalloween: changeTheme, christmas: christmas(), onChristmas: changeXmas, autoImages: look.autoImages, onAutoImages: changeAutoImages, interests, onInterests: changeInterests, reposts: showReposts, onReposts: changeReposts, clientTag, onClientTag: changeClientTag, outbox: readOutbox, ...(signer ? { inbox: sendInbox, onInbox: changeInbox } : {}), onOutbox: changeOutbox, nwc: { relay: nwcOf()?.relays[0] ?? null, state: nwcState, error: nwcError, canSign: signer?.state === 'connected' }, onNwcSave: saveNwc, onNwcRemove: removeNwc, onNwcTest: () => void testNwc(), ai: { to: aiTo, saved: aiCfg ? { host: hostOf(aiCfg.base), model: aiCfg.model } : null, state: aiState, error: aiError, presets: PRESETS }, onAiTo: changeAiTo, onAiSave: saveAi, onAiTest: () => void testAi(), onAiRemove: removeAi, relays, isDefault: sameList(relays, defaultRelays), error: relayError, probe: probes, onFont: changeFont, onAdd: onAddRelay, onRemove: (u) => changeRelays(removeRelay(relays, u)), onTest: onTestRelay, onReset: () => changeRelays(defaultRelays),
+      : route.name === 'settings' ? [signArea, renderPrefs({ zapHistory: { open: zapHistoryOpen, state: zapHistoryState, onToggle: (o: boolean) => { zapHistoryOpen = o; if (o) void loadZapHistory(); else draw() } }, ...(signer ? { photos: { on: photosOn, listed: myBlossom ?? [], chosen: photoServer, suggested: SUGGESTED_SERVERS, onToggle: setPhotos, onChoose: choosePhotoServer, draft: blossomDraft, ...(signer.state === 'connected' ? { onPublishList: () => void publishPhotoList(), onDraft: (l: string[]) => { blossomDraft = JSON.stringify(l) === JSON.stringify(myBlossom) ? null : l; draw() }, onPublishDraft: () => void publishPhotoDraft() } : {}) } } : {}), font: look.font, avatars: look.avatarStyle, sampleKey: me!, onAvatars: changeAvatars, realAvatars: look.realAvatars, onRealAvatars: changeRealAvatars, scheme: look.scheme, onScheme: changeScheme, halloween: halloween(), onHalloween: changeTheme, christmas: christmas(), onChristmas: changeXmas, autoImages: look.autoImages, onAutoImages: changeAutoImages, interests, onInterests: changeInterests, reposts: showReposts, onReposts: changeReposts, clientTag, onClientTag: changeClientTag, outbox: readOutbox, ...(signer ? { inbox: sendInbox, onInbox: changeInbox } : {}), onOutbox: changeOutbox, nwc: { relay: nwcOf()?.relays[0] ?? null, state: nwcState, error: nwcError, canSign: signer?.state === 'connected' }, onNwcSave: saveNwc, onNwcRemove: removeNwc, onNwcTest: () => void testNwc(), ai: { to: ai.to, saved: ai.cfg ? { host: hostOf(ai.cfg.base), model: ai.cfg.model } : null, state: ai.state, error: ai.error, presets: PRESETS }, onAiTo: changeAiTo, onAiSave: saveAi, onAiTest: () => void testAi(), onAiRemove: removeAi, relays, isDefault: sameList(relays, defaultRelays), error: relayError, probe: probes, onFont: changeFont, onAdd: onAddRelay, onRemove: (u) => changeRelays(removeRelay(relays, u)), onTest: onTestRelay, onReset: () => changeRelays(defaultRelays),
         list: { state: listState(published, relays), publishedCount: published?.length ?? 0, canSign: signer?.state === 'connected', confirming: confirmingList },
         onAskPublish: () => { confirmingList = true; draw() }, onCancelPublish: () => { confirmingList = false; draw() }, onPublish: () => void publishList(), onUsePublished: () => { if (published) changeRelays(published) } }, view()), renderRescue(rescueCtl.props(), view()), renderSettings({ settings, words, graph: session ? { ...session.graphInfo, loaded: session.graphInfo.graph.loaded } : null, onSettings: changeSettings, onWords: changeWords }, view())]
       : isWide ? [wideView(route, signArea, signOut)]
