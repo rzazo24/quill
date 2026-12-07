@@ -36,7 +36,6 @@ import { fromOutbox, inboxRelaysFor } from '../data/outbox.js'
 import { failedRelays, type Outcome, type Publisher } from '../net/publisher.js'
 import { Delivery, DELAYS } from '../net/delivery.js'
 import { checkConfig, hostOf, PRESETS, translate as aiTranslate, underLimit, type AiConfig } from '../core/translate.js'
-import { backupFile, checkHeld, collectBackup, copyNotes, coverage, missedEvents, readBackup, scanNotes, snapshots, type CopyResult } from '../data/rescue.js'
 import { isLockedError } from '../sign/signer.js'
 import { PipelineError, signAndPublish, signOnly, type Published, type SignerApi, type Step } from '../sign/pipeline.js'
 import { newestPerAuthor } from '../data/lists.js'
@@ -47,9 +46,10 @@ import { cobweb, icon, logo, pumpkin, snowflakes, tree } from './icons.js'
 import { renderRelayCheck } from './relaycheck-ui.js'
 import { parseRoute, type Route } from './route.js'
 import { createRelayCheck } from './controllers/relay-check.js'
+import { createRescue } from './controllers/rescue.js'
 import type { RelayReport } from '../net/relaycheck.js'
 import { ago, detectLang, problemText, setFestive, t, type Key, type Lang } from './i18n.js'
-import { PAGE, POLL_KIND, type TranslationState, translationBox, renderRescue, type RescueState, renderArticle, renderContent, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
+import { PAGE, POLL_KIND, type TranslationState, translationBox, renderRescue, renderArticle, renderContent, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
 import { reactionBar, renderSignArea, type Composer, type Flash, type FollowPanel, type Review } from './sign-ui.js'
 import { installHint, type Env } from './install.js'
 import { sprayersFrom } from '../core/spray.js'
@@ -174,9 +174,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   let relayError: string | null = null
   const probes = new Map<string, 'testing' | 'up' | 'down'>()
   // "Your notes, safe" (Settings): the check, the copy and the file
-  let rescueMissed: NostrEvent[] = [] // what the last copy or restore could not land, for the file that feeds it back in
-  let restoreNote = '' // what the last restored file held (how many events, how many left out)
-  let rescue: RescueState = { phase: 'idle' }, rescueLacking: Map<string, NostrEvent[]> | null = null, rescueSaving: boolean | 'failed' | 'done' = false, rescueSaved = 0
+  const rescueCtl = createRescue({ fetcher: deps.fetcher, publisher, me: () => me, relays: () => relays, published: () => published, lang: () => lang, root, draw, verify: (e) => (deps.verify ?? verifyEvent)(e), saveFile: deps.saveFile, nowMs: () => deps.nowMs?.() ?? Date.now() })
   let published: string[] | null | undefined // the relay list on Nostr: undefined = not read (yet), null = none
   let confirmingList = false
   let confirmingDisconnect = false
@@ -390,7 +388,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   const followersSeen = new Set<string>() // everybody seen following you since this page opened (the known ones are in `knownFollowers`)
   /** How many accounts have been seen following the reader: only a lower bound (each relay knows part of them), and it only grows. Null while nothing has been looked at yet. */
   const followerCount = (): number | null => { const k = loadKnown(); return k === null && followersSeen.size === 0 ? null : new Set([...(k ?? []), ...followersSeen]).size }
-  const forgetAccount = () => { zapHistoryOpen = false; zapHistoryState = null; myBlossom = null; blossomFor = null; blossomDraft = null; listPages.clear(); rescue = { phase: 'idle' }; rescueLacking = null; rescueMissed = []; restoreNote = ''; rescueSaving = false; pageCache.clear(); myProfile = undefined; zapMap.clear(); zapFlow = null; nwcState = null; nwcError = null; aboutEdit = null; reachMap.clear(); reachAsked.clear(); reachAskedAt.clear(); quotedMap.clear(); trustMap.clear(); startBackground = null; backgroundRun = null; engagement = new Engagement(); for (const p of Object.values(panes)) { p.body = null; p.run++; p.resetScroll = true } detailKey = ''; followFlow = null; knownFollowing = null; shareConfirm = null; lastVerify = 0; seenAt = null; markFrom = null; badge = 0; knownFollowers = null; followersMark = null; followersSeen.clear() }
+  const forgetAccount = () => { zapHistoryOpen = false; zapHistoryState = null; myBlossom = null; blossomFor = null; blossomDraft = null; listPages.clear(); rescueCtl.reset(); pageCache.clear(); myProfile = undefined; zapMap.clear(); zapFlow = null; nwcState = null; nwcError = null; aboutEdit = null; reachMap.clear(); reachAsked.clear(); reachAskedAt.clear(); quotedMap.clear(); trustMap.clear(); startBackground = null; backgroundRun = null; engagement = new Engagement(); for (const p of Object.values(panes)) { p.body = null; p.run++; p.resetScroll = true } detailKey = ''; followFlow = null; knownFollowing = null; shareConfirm = null; lastVerify = 0; seenAt = null; markFrom = null; badge = 0; knownFollowers = null; followersMark = null; followersSeen.clear() }
   const nowSec = () => Math.floor((deps.nowMs?.() ?? Date.now()) / 1000)
   const loadSeen = () => { const n = Number(safeGet(kv, seenKey())); seenAt = Number.isInteger(n) && n > 0 ? n : null }
   const markSeen = () => { seenAt = nowSec(); safeSet(kv, seenKey(), String(seenAt)); badge = 0 }
@@ -946,81 +944,6 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     if (!w || w.paneId !== paneId) return null
     if (!paneId && w.key !== shownRoute) return null
     return h('div', { class: 'late-wrap' }, h('button', { type: 'button', class: 'late-notes', onClick: w.show }, '↑ ', t(lang, w.n === 1 ? 'lateNotesOne' : 'lateNotes', { n: w.n })))
-  }
-
-
-  /** Where to look for the reader's notes: their relays, and those of the relay list they published (a few at most). */
-  const rescueRelays = () => [...new Set([...relays, ...(published ?? [])])].slice(0, 10)
-  /** While checking or copying, only the counter changes: its text is updated in place (drawing the whole page several times a second moves it under the reader's finger). */
-  function rescueProgress(next: RescueState): void {
-    rescue = next
-    const el = root.querySelector('section.rescue .rescue-progress span')
-    if (el && (next.phase === 'scanning' || next.phase === 'copying')) el.textContent = t(lang, next.phase === 'scanning' ? 'rescueScanning' : 'rescueCopying', { done: next.done, of: next.of })
-    else draw()
-  }
-  async function scanRescue(): Promise<void> {
-    if (!me || rescue.phase === 'scanning' || rescue.phase === 'copying') return
-    const who = me, list = rescueRelays()
-    rescue = { phase: 'scanning', done: 0, of: list.length }; draw()
-    try {
-      const scan = await scanNotes(deps.fetcher, who, list, (done) => { if (me === who && rescue.phase === 'scanning') rescueProgress({ ...rescue, done }) }) // never the remembered answers: this is about what the relays hold NOW
-      if (me !== who) return
-      const cov = coverage(scan, relays)
-      rescueLacking = cov.lacking
-      rescue = { phase: 'scanned', total: cov.total, single: cov.single, missing: cov.missing, toCopy: [...cov.lacking.values()].reduce((n, l) => n + l.length, 0), perRelay: scan.perRelay }
-    } catch { rescue = { phase: 'idle' } }
-    draw()
-  }
-  async function copyRescue(): Promise<void> {
-    if (!me || !publisher || !rescueLacking || rescue.phase !== 'scanned') return
-    const who = me, lacking = rescueLacking
-    rescue = { phase: 'copying', done: 0, of: rescue.toCopy, from: rescue }; draw()
-    const results = await copyNotes(publisher, lacking, (done, of) => { if (me === who && rescue.phase === 'copying') rescueProgress({ ...rescue, done, of }) })
-    if (me !== who) return
-    rescueLacking = null
-    await finishCopy(who, lacking, results)
-  }
-  /** A file saved here (or any JSON list of events): this account's signed events go back to its relays, unchanged. */
-  async function restoreRescue(file: File): Promise<void> {
-    if (!me || !publisher || rescue.phase === 'scanning' || rescue.phase === 'copying') return
-    const who = me
-    let text = ''
-    try { text = await file.text() } catch { text = '' }
-    const { events, skipped } = readBackup(text, who, deps.verify ?? verifyEvent)
-    if (!events.length) { restoreNote = t(lang, 'rescueRestoreNone'); return draw() }
-    restoreNote = [t(lang, 'rescueRestoreRead', { n: events.length }), skipped ? t(lang, 'rescueRestoreSkipped', { n: skipped }) : ''].filter(Boolean).join(' · ')
-    const lacking = new Map(rescueRelays().map((r) => [r, events]))
-    rescue = { phase: 'copying', done: 0, of: events.length * lacking.size }; draw()
-    const results = await copyNotes(publisher, lacking, (done, of) => { if (me === who && rescue.phase === 'copying') rescueProgress({ ...rescue, done, of }) })
-    if (me !== who) return
-    rescueLacking = null
-    await finishCopy(who, lacking, results, snapshots(events))
-  }
-  /** After sending: ask each relay what it really kept (an "ok" is not a copy), then show it, with what did not land ready to download. */
-  async function finishCopy(who: string, sent: Map<string, NostrEvent[]>, results: CopyResult[], snaps?: { kind: number; at: number }[]): Promise<void> {
-    if (rescue.phase === 'copying') { rescue = { ...rescue, checking: true }; draw() }
-    const checked = await checkHeld(deps.fetcher, sent, results)
-    if (me !== who) return
-    rescueMissed = missedEvents(checked)
-    rescue = { phase: 'copied', results: checked, missed: rescueMissed.length, ...(snaps?.length ? { snapshots: snaps } : {}) }; draw()
-  }
-  async function saveMissed(): Promise<void> {
-    if (!me || !rescueMissed.length) return
-    const file = backupFile(me, rescueMissed, deps.nowMs?.() ?? Date.now())
-    await deps.saveFile?.(file.name.replace('nostr-backup-', 'nostr-not-landed-'), file.text)
-  }
-  async function saveRescue(): Promise<void> {
-    if (!me || rescueSaving === true) return
-    const who = me
-    rescueSaving = true; draw()
-    try {
-      const events = await collectBackup(deps.fetcher, who, rescueRelays())
-      if (me !== who) return
-      const file = backupFile(who, events, deps.nowMs?.() ?? Date.now())
-      await deps.saveFile?.(file.name, file.text)
-      rescueSaving = 'done'; rescueSaved = events.length
-    } catch { rescueSaving = 'failed' }
-    draw()
   }
 
   /** Looks for what is new around my notes since the last visit to Mentions and shows how many things the filter lets through as a number on the tab. */
@@ -1909,7 +1832,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
       : route.name === 'settings' && route.focus === 'relays' ? [renderRelayCheck({ lang, relays, ...relayCheck.props(), nowMs: deps.nowMs?.() ?? Date.now(), back: backLink() })]
       : route.name === 'settings' ? [signArea, renderPrefs({ zapHistory: { open: zapHistoryOpen, state: zapHistoryState, onToggle: (o: boolean) => { zapHistoryOpen = o; if (o) void loadZapHistory(); else draw() } }, ...(signer ? { photos: { on: photosOn, listed: myBlossom ?? [], chosen: photoServer, suggested: SUGGESTED_SERVERS, onToggle: setPhotos, onChoose: choosePhotoServer, draft: blossomDraft, ...(signer.state === 'connected' ? { onPublishList: () => void publishPhotoList(), onDraft: (l: string[]) => { blossomDraft = JSON.stringify(l) === JSON.stringify(myBlossom) ? null : l; draw() }, onPublishDraft: () => void publishPhotoDraft() } : {}) } } : {}), font, avatars: avatarStyle, sampleKey: me!, onAvatars: changeAvatars, realAvatars, onRealAvatars: changeRealAvatars, scheme, onScheme: changeScheme, halloween: halloween(), onHalloween: changeTheme, christmas: christmas(), onChristmas: changeXmas, autoImages, onAutoImages: changeAutoImages, interests, onInterests: changeInterests, reposts: showReposts, onReposts: changeReposts, clientTag, onClientTag: changeClientTag, outbox: readOutbox, ...(signer ? { inbox: sendInbox, onInbox: changeInbox } : {}), onOutbox: changeOutbox, nwc: { relay: nwcOf()?.relays[0] ?? null, state: nwcState, error: nwcError, canSign: signer?.state === 'connected' }, onNwcSave: saveNwc, onNwcRemove: removeNwc, onNwcTest: () => void testNwc(), ai: { to: aiTo, saved: aiCfg ? { host: hostOf(aiCfg.base), model: aiCfg.model } : null, state: aiState, error: aiError, presets: PRESETS }, onAiTo: changeAiTo, onAiSave: saveAi, onAiTest: () => void testAi(), onAiRemove: removeAi, relays, isDefault: sameList(relays, defaultRelays), error: relayError, probe: probes, onFont: changeFont, onAdd: onAddRelay, onRemove: (u) => changeRelays(removeRelay(relays, u)), onTest: onTestRelay, onReset: () => changeRelays(defaultRelays),
         list: { state: listState(published, relays), publishedCount: published?.length ?? 0, canSign: signer?.state === 'connected', confirming: confirmingList },
-        onAskPublish: () => { confirmingList = true; draw() }, onCancelPublish: () => { confirmingList = false; draw() }, onPublish: () => void publishList(), onUsePublished: () => { if (published) changeRelays(published) } }, view()), renderRescue({ state: rescue, saving: rescueSaving, savedCount: rescueSaved, restoreNote, onSaveMissed: () => void saveMissed(), ...(publisher ? { onRestore: (f: File) => void restoreRescue(f) } : {}), onScan: () => void scanRescue(), onCopy: () => void copyRescue(), onSave: () => void saveRescue() }, view()), renderSettings({ settings, words, graph: session ? { ...session.graphInfo, loaded: session.graphInfo.graph.loaded } : null, onSettings: changeSettings, onWords: changeWords }, view())]
+        onAskPublish: () => { confirmingList = true; draw() }, onCancelPublish: () => { confirmingList = false; draw() }, onPublish: () => void publishList(), onUsePublished: () => { if (published) changeRelays(published) } }, view()), renderRescue(rescueCtl.props(), view()), renderSettings({ settings, words, graph: session ? { ...session.graphInfo, loaded: session.graphInfo.graph.loaded } : null, onSettings: changeSettings, onWords: changeWords }, view())]
       : isWide ? [wideView(route, signArea, signOut)]
       : route.name === 'me' ? [accountCard(), installHint(deps.env ?? { ios: false, standalone: true }) ? h('section', { class: 'card install' }, h('h2', {}, t(lang, 'installTitle')), h('p', { class: 'meta' }, t(lang, 'installHint'))) : null, signArea, draftsCard(), h('h2', { class: 'section' }, t(lang, 'myNotes')), body, h('div', { class: 'foot' }, signOut)]
       : [signArea, body]
