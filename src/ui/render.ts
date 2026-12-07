@@ -354,7 +354,8 @@ function card(j: Judged, v: View, extra: Child[] = []): HTMLElement {
         // name and time run together and may wrap onto two lines; the "…" menu stays at the top right. A tap on the note (not on a link) opens its thread
         h('span', { class: 'byline' },
           isKey(event.pubkey) ? h('a', { class: 'name-link', href: userHref(event.pubkey) }, h('strong', {}, nameOf(v, event.pubkey))) : h('strong', {}, nameOf(v, event.pubkey)), ' ',
-          h('time', { datetime: new Date(event.created_at * 1000).toISOString() }, ago(v.lang, event.created_at, v.nowMs))),
+          // the time is also the link to the thread, so a keyboard or a screen reader reaches it (the tap on the note is only a mouse/finger shortcut)
+          h('a', { class: 'time-link', href: `#/note/${event.id}` }, h('time', { datetime: new Date(event.created_at * 1000).toISOString() }, ago(v.lang, event.created_at, v.nowMs)))),
         h('span', { class: 'head-end' }, moreMenu(event, v)),
       ),
       h('div', { class: 'body tappable', onclick: (e: Event) => openThread(e, event.id) }, renderContent(event.content, v, event.id, [event.pubkey, ...(j.repostedBy ?? [])], { author: event.pubkey, tags: event.tags })),

@@ -59,6 +59,15 @@ describe('a note card', () => {
     expect(quoting.querySelector('header a.thread-link')).toBeNull(); expect(quoting.querySelector('.body a.thread-link')!.textContent).toBe('Quoted note')
     expect(quoting.querySelector('header.tappable')).not.toBeNull(); expect(quoting.querySelector('.body.tappable')).not.toBeNull()
   })
+  it('the time is a link to the thread (reachable with a keyboard), and tapping it does not also run the tap-on-the-note navigation', () => {
+    const e = ev(pk('a'), 'hi'), el = renderJudged(shown(e), v)
+    const link = el.querySelector('header a.time-link') as HTMLAnchorElement
+    expect(link.getAttribute('href')).toBe(`#/note/${e.id}`); expect(link.querySelector('time')).not.toBeNull()
+    document.body.append(el); location.hash = ''
+    link.addEventListener('click', (ev) => ev.preventDefault()) // only the header's own handler could change the address now
+    link.click(); expect(location.hash).toBe('')
+    el.remove()
+  })
   it('the header is always [name and time][menu], however long the name, and the name is never cut', () => {
     for (const name of ['Ana', 'A very long display name that would never fit on one line of a phone']) {
       const el = renderJudged(shown(ev(pk('c'), 'hi')), { ...v, names: new Map([[pk('c'), name]]) })
