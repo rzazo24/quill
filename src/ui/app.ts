@@ -26,7 +26,7 @@ import { preparePhoto } from './photo.js'
 import { zapHistory as readZapHistory, type ZapEntry } from '../core/zaphistory.js'
 import { ZAP_RECEIPT_KIND } from '../core/zap.js'
 import type { NwcMethod } from '../net/nwc.js'
-import { countNew, groupReactions, groupReposts, loadActivity, mergeKnown, newFollowers, parseKnown, type Activity } from '../data/activity.js'
+import { countNew, groupReactions, groupReposts, loadActivity, mergeKnown, newFollowers, type Activity } from '../data/activity.js'
 import { contextOf, loadGraphInfo, loadOwnLists, pendingGraph, type Session } from '../data/session.js'
 import { DEFAULT_RELAYS, memo, queryAuthors, type Fetcher } from '../net/fetcher.js'
 import { fromOutbox } from '../data/outbox.js'
@@ -50,6 +50,7 @@ import { createWallet } from './controllers/wallet.js'
 import { createFollow } from './controllers/follow.js'
 import { createAbout } from './controllers/about.js'
 import { createReach } from './controllers/reach.js'
+import { createMentions } from './controllers/mentions.js'
 import type { RelayReport } from '../net/relaycheck.js'
 import { ago, detectLang, problemText, t, type Key, type Lang } from './i18n.js'
 import { PAGE, POLL_KIND, translationBox, renderRescue, renderArticle, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
@@ -262,51 +263,11 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   let loudLoad = false // the next load of the page on screen shows that it is loading (the reader asked for it); the others are quiet
   const pageKey = (key: string) => (key === JSON.stringify({ name: 'following' }) ? `${key}:${feedMode}` : key) // Following is a different list in each mode
   let updateReady = false
-  // activity around my notes: what is new since the last time the Mentions tab was open
-  const seenKey = () => `seen:${me}`
-  let seenAt: number | null = null // unix seconds of the last visit to Mentions
-  let markFrom: number | null = null // while Mentions is open: notes newer than this are marked as new
-  let badge = 0
-  // followers: the ones ever seen (it only grows: relays each return only part of them), and, while Mentions is open, the set as it was when it was opened
-  const followersKey = () => `followers:${me}`
-  let knownFollowers: Set<string> | null = null
-  let followersMark: ReadonlySet<string> | null = null
-  const loadKnown = () => { knownFollowers ??= parseKnown(safeGet(kv, followersKey())); return knownFollowers }
-  // when Quill first saw each follower (unix seconds): only for those that came after the first look (the ones already there then have no date)
-  const sinceKey = () => `followersSince:${me}`
-  const loadSince = (): Record<string, number> => { try { const v = JSON.parse(safeGet(kv, sinceKey()) ?? '{}') as unknown; return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, number>) : {} } catch { return {} } }
-  const saveKnown = (s: Set<string>, fresh: readonly string[] = [], when?: ReadonlyMap<string, number>) => { // `fresh`: the ones counted as new followers (the only ones dated: a follower a relay
-    const before = loadKnown()                                              // had missed before is not new, and gets no date)
-    if (before && fresh.length) {
-      const since = loadSince(), now = nowSec(); let changed = false
-      for (const k of fresh) if (s.has(k) && !before.has(k) && typeof since[k] !== 'number') { since[k] = Math.min(now, when?.get(k) ?? now); changed = true } // the date of their list, if known: when they followed, not when Quill was opened
-      if (changed) safeSet(kv, sinceKey(), JSON.stringify(since))
-    }
-    if (before) { const since = loadSince(), gone = Object.keys(since).filter((k) => !s.has(k)); if (gone.length) { for (const k of gone) delete since[k]; safeSet(kv, sinceKey(), JSON.stringify(since)) } } // stopped following: a return is a new date
-    knownFollowers = s; safeSet(kv, followersKey(), JSON.stringify([...s]))
-  }
-  /** Switching account: nothing remembered about the notifications of the previous one may leak into the next. */
-  // the newest list of every known follower is checked now and then (not at every look): that is how somebody who stopped following is noticed
-  const VERIFY_EVERY_MS = 30 * 60_000
-  let lastVerify = 0
-  const activityOptions = () => ({ known: loadKnown() ?? undefined, verifyKnown: lastVerify === 0 || (deps.nowMs?.() ?? Date.now()) - lastVerify > VERIFY_EVERY_MS })
-  /** Who stopped following is forgotten (they count again as new if they come back), and the check is remembered. */
-  const afterActivity = (a: Activity, verified: boolean) => {
-    if (verified) lastVerify = deps.nowMs?.() ?? Date.now()
-    // a reaction, repost or reply that arrived after a note's numbers were counted: count that note again (the PWA can stay open for hours)
-    reach.recountAfter(a)
-    if (!a.gone.length) return
-    const gone = new Set(a.gone)
-    for (const k of gone) followersSeen.delete(k)
-    if (knownFollowers) saveKnown(new Set([...knownFollowers].filter((k) => !gone.has(k))))
-  }
-  const followersSeen = new Set<string>() // everybody seen following you since this page opened (the known ones are in `knownFollowers`)
-  /** How many accounts have been seen following the reader: only a lower bound (each relay knows part of them), and it only grows. Null while nothing has been looked at yet. */
-  const followerCount = (): number | null => { const k = loadKnown(); return k === null && followersSeen.size === 0 ? null : new Set([...(k ?? []), ...followersSeen]).size }
-  const forgetAccount = () => { zapHistoryOpen = false; zapHistoryState = null; myBlossom = null; blossomFor = null; blossomDraft = null; listPages.clear(); rescueCtl.reset(); pageCache.clear(); zapMap.clear(); wallet.reset(); aboutCtl.reset(); reach.clear(); quotedMap.clear(); trustMap.clear(); startBackground = null; backgroundRun = null; engagement = new Engagement(); for (const p of Object.values(panes)) { p.body = null; p.run++; p.resetScroll = true } detailKey = ''; followCtl.reset(); shareConfirm = null; lastVerify = 0; seenAt = null; markFrom = null; badge = 0; knownFollowers = null; followersMark = null; followersSeen.clear() }
+  // Mentions' bookkeeping (ui/controllers/mentions.ts): what is new since the last visit, the number on the tab, the followers ever seen
+  const mentions = createMentions({ kv, fetcher, me: () => me, session: () => session, ctx: () => ctx(), settings: () => settings, nowMs: deps.nowMs, nowSec: () => nowSec(), onMentions: () => parseRoute(deps.location.hash).name === 'mentions', draw, recountAfter: (a) => reach.recountAfter(a) })
+  const { loadKnown, loadSince, saveKnown, activityOptions, afterActivity, followerCount, loadSeen, markSeen, poll } = mentions
+  const forgetAccount = () => { zapHistoryOpen = false; zapHistoryState = null; myBlossom = null; blossomFor = null; blossomDraft = null; listPages.clear(); rescueCtl.reset(); pageCache.clear(); zapMap.clear(); wallet.reset(); aboutCtl.reset(); reach.clear(); quotedMap.clear(); trustMap.clear(); startBackground = null; backgroundRun = null; engagement = new Engagement(); for (const p of Object.values(panes)) { p.body = null; p.run++; p.resetScroll = true } detailKey = ''; followCtl.reset(); shareConfirm = null; mentions.reset() }
   const nowSec = () => Math.floor((deps.nowMs?.() ?? Date.now()) / 1000)
-  const loadSeen = () => { const n = Number(safeGet(kv, seenKey())); seenAt = Number.isInteger(n) && n > 0 ? n : null }
-  const markSeen = () => { seenAt = nowSec(); safeSet(kv, seenKey(), String(seenAt)); badge = 0 }
 
   const barFor = (e: NostrEvent) => reactionBar(e, (emoji) => void react(e, emoji), () => startReply(e), view(), engagement.of(e.id), shareable.has(e.id) ? () => startShare(e) : undefined, e.pubkey !== me && e.kind === 1 && nwcOf() ? () => startZap(e) : undefined, !!zapMap.get(e.id)?.who?.zaps?.some(([k]) => k === me))
   const actions = (j: Judged) => {
@@ -319,7 +280,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   /** The notes on screen are not drawn again for this: each copy of the note gets its translation box put in, swapped or taken out. */
   const retranslate = (e: NostrEvent) => { for (const body of root.querySelectorAll(`article.note[data-id="${e.id}"] .body`)) { const old = body.nextElementSibling?.classList.contains('translation') ? body.nextElementSibling : null; const box = translationBox(e, view()); if (old && box) old.replaceWith(box); else if (old) old.remove(); else if (box) body.after(box) } }
   const rebar = (e: NostrEvent) => { for (const old of root.querySelectorAll(`article.note[data-id="${e.id}"] .actions`)) old.replaceWith(barFor(e)) }
-  const view = (): View => ({ pages: listPages, lang, names, photoServersOf, actions: signer ? actions : undefined, nowMs: deps.nowMs?.(), avatars: look.avatarStyle, followedTags, halloween: halloween(), christmas: christmas(), reach: reach.get, wantReach, ...(ai.cfg ? { translate: (e: NostrEvent, a?: 'go' | 'cancel' | 'hide') => void translateNote(e, a), translation: (id: string) => translations.get(id) } : {}), ...(deps.avatarProxy ? { emoji: (u: string) => `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=48` } : {}), picture: (pk: string, px: number) => { const u = look.realAvatars && (pk === me || !!session?.follows.has(pk)) ? pictures.get(pk) : undefined; return u && deps.avatarProxy ? `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=${px}` : u }, zapsOf: (id: string) => { const z = zapMap.get(id); if (z === undefined) wantZaps(id); return z ?? undefined }, quoted: (id: string) => quotedMap.get(id), wantQuote, suggestPeople: (word: string) => (session ? matchPeople(names, word, ctx(), 50).filter((p) => fold(p.name).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(fold(word)))).slice(0, 5) : []), articleTitle: (pk: string, d: string) => (articleTitles.has(`${pk}:${d}`) ? articleTitles.get(`${pk}:${d}`) ?? null : undefined), wantArticle, ...(me ? { saved: { has: (id: string) => savedNotes().some((x) => x.event.id === id), toggle: toggleSaved } } : {}), seen: rememberNotes, interests, deleted: deletedIds(), ...(me ? { self: me } : {}), ...(signer?.state === 'connected' && me ? { mute: (pk: string) => { if (pk !== me) void startFollow(pk, session?.muted.has(pk) ? 'unmute' : 'mute') }, isMuted: (pk: string) => !!session?.muted.has(pk), deleteNote: (e: NostrEvent) => { if (e.pubkey === me && e.kind === 1) { deleteConfirm = e; draw() } } } : {}), autoImages: (pk: string) => look.autoImages && !!session?.follows.has(pk), copy: (x) => deps.copy?.(x), hints: relays.slice(0, 2), ...(markFrom !== null ? { isNew: (e: NostrEvent) => e.created_at > markFrom! } : {}) })
+  const view = (): View => ({ pages: listPages, lang, names, photoServersOf, actions: signer ? actions : undefined, nowMs: deps.nowMs?.(), avatars: look.avatarStyle, followedTags, halloween: halloween(), christmas: christmas(), reach: reach.get, wantReach, ...(ai.cfg ? { translate: (e: NostrEvent, a?: 'go' | 'cancel' | 'hide') => void translateNote(e, a), translation: (id: string) => translations.get(id) } : {}), ...(deps.avatarProxy ? { emoji: (u: string) => `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=48` } : {}), picture: (pk: string, px: number) => { const u = look.realAvatars && (pk === me || !!session?.follows.has(pk)) ? pictures.get(pk) : undefined; return u && deps.avatarProxy ? `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=${px}` : u }, zapsOf: (id: string) => { const z = zapMap.get(id); if (z === undefined) wantZaps(id); return z ?? undefined }, quoted: (id: string) => quotedMap.get(id), wantQuote, suggestPeople: (word: string) => (session ? matchPeople(names, word, ctx(), 50).filter((p) => fold(p.name).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(fold(word)))).slice(0, 5) : []), articleTitle: (pk: string, d: string) => (articleTitles.has(`${pk}:${d}`) ? articleTitles.get(`${pk}:${d}`) ?? null : undefined), wantArticle, ...(me ? { saved: { has: (id: string) => savedNotes().some((x) => x.event.id === id), toggle: toggleSaved } } : {}), seen: rememberNotes, interests, deleted: deletedIds(), ...(me ? { self: me } : {}), ...(signer?.state === 'connected' && me ? { mute: (pk: string) => { if (pk !== me) void startFollow(pk, session?.muted.has(pk) ? 'unmute' : 'mute') }, isMuted: (pk: string) => !!session?.muted.has(pk), deleteNote: (e: NostrEvent) => { if (e.pubkey === me && e.kind === 1) { deleteConfirm = e; draw() } } } : {}), autoImages: (pk: string) => look.autoImages && !!session?.follows.has(pk), copy: (x) => deps.copy?.(x), hints: relays.slice(0, 2), ...(mentions.markFrom !== null ? { isNew: (e: NostrEvent) => e.created_at > mentions.markFrom! } : {}) })
   // "Same reply to many people": the recent notes of accounts that reply or mention the reader (or come through a followed #tag), looked at once each
   const sameToMany = new Map<string, number>(), sprayLooked = new Set<string>()
   let sprayBusy = false
@@ -624,7 +585,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
         if (!th) content = h('div', { class: 'stack' }, sourceCard(source), h('p', { class: 'empty' }, t(lang, 'noNote')))
         else { await nameThem([...(th.root ? [th.root] : []), ...flat(th.replies), ...(source ? [source] : [])]); lookForSprayers(flat(th.replies)); content = threadView(th, source) }
       } else if (route.name === 'people') {
-        if (route.list === 'followers' && loadKnown() === null && followersSeen.size === 0) await poll() // never looked yet: learn who follows you first
+        if (route.list === 'followers' && loadKnown() === null && mentions.followersSeen.size === 0) await poll() // never looked yet: learn who follows you first
         if (!alive()) return null
         content = await peopleView(route.list, alive)
         if (!alive()) return null
@@ -636,28 +597,28 @@ export function startApp(root: HTMLElement, deps: Deps): void {
       } else {
         let act: Activity | null = null
         if (route.name === 'mentions') {
-          if (seenAt === null) loadSeen()
+          if (mentions.seenAt === null) loadSeen()
           const opts = activityOptions(); act = await loadActivity(fetcher, ctx(), settings, opts); afterActivity(act, !!opts.verifyKnown)
         }
         const items = act ? act.notes : route.name === 'me' ? (await Promise.all([loadMine(fetcher, ctx(), settings), loadMyProfile()]))[0] : (feedMode === 'network' ? await loadNetwork(fetcher, session!, ctx(), settings) : feedMode === 'tags' ? await loadTagFeed(fetcher, followedTags, ctx(), settings) : feedMode === 'popular' ? await loadPopular(fetcher, ctx(), nowSec(), settings) : feedMode === 'highlights' ? await loadHighlights(fetcher, ctx(), nowSec(), settings, deps.verify) : await loadFollowing(fetcher, ctx(), settings, { reposts: showReposts, ...(readOutbox ? { outbox: relays, onLate: (e) => topUp(route, alive, e), arrived: () => lateFor(route) } : {}) }))
         if (!alive()) return null
         // the first visit to Mentions ever takes the followers of today as its starting point (nothing is "new" yet); later, the ones not seen before are
         const baseline = act ? (loadKnown() ?? new Set(act.followers)) : null
-        if (act) for (const k of act.followers) followersSeen.add(k)
-        if (act && followersMark === null) followersMark = baseline
-        const fresher = act ? newFollowers(act, followersMark!, markFrom ?? seenAt ?? undefined) : []
+        if (act) for (const k of act.followers) mentions.followersSeen.add(k)
+        if (act && mentions.followersMark === null) mentions.followersMark = baseline
+        const fresher = act ? newFollowers(act, mentions.followersMark!, mentions.markFrom ?? mentions.seenAt ?? undefined) : []
         // the names of what is on the first page come first; the rest are asked for once it is on screen (a card of a later page is built when "Show more" is tapped, by then they are in)
         await nameThem(act ? [...items.slice(0, PAGE), ...act.reactions, ...act.reposts] : items.slice(0, PAGE), fresher.slice(0, 8))
         if (items.length > PAGE) setTimeout(() => { void nameThem(items.slice(PAGE)) }, 300)
         if (route.name === 'me' && !names.has(me!)) for (const [k, n] of await loadNames(fetcher, [me!], pictures)) names.set(k, n)
         if (act) {
-          if (markFrom === null) markFrom = seenAt ?? nowSec() // first ever visit: nothing is "new"
-          const fresh = countNew(act, markFrom, followersMark!)
+          if (mentions.markFrom === null) mentions.markFrom = mentions.seenAt ?? nowSec() // first ever visit: nothing is "new"
+          const fresh = countNew(act, mentions.markFrom, mentions.followersMark!)
           lookForSprayers(items)
           markSeen(); saveKnown(mergeKnown(baseline!, act), fresher, act.listedAt)
-          const block = renderReactionGroups(groupReactions(act, markFrom), view())
+          const block = renderReactionGroups(groupReactions(act, mentions.markFrom), view())
           const line = fresh.shown || fresh.hidden ? h('p', { class: 'meta new-line', role: 'status' }, [fresh.shown ? t(lang, 'newItems', { n: fresh.shown }) : '', fresh.hidden ? t(lang, 'newHidden', { n: fresh.hidden }) : ''].filter(Boolean).join(' · ')) : null
-          content = h('div', { class: 'stack' }, renderSummary(tally(items), view(), toggleSettings), line, renderFollowers(fresher, view()), block, renderRepostGroups(groupReposts(act, markFrom), view()), renderList(items, view(), 'mentions'))
+          content = h('div', { class: 'stack' }, renderSummary(tally(items), view(), toggleSettings), line, renderFollowers(fresher, view()), block, renderRepostGroups(groupReposts(act, mentions.markFrom), view()), renderList(items, view(), 'mentions'))
         } else if (route.name === 'me') { content = unanswered(items.length) ? noAnswer() : h('div', { class: 'stack' }, partialNote(items.length), renderList(items, view(), 'me')); queueReach(items.map((j) => j.event.id)) }
         else {
           // Following: the people you follow, or the network; in the network an empty list says why (no follow lists arrived, or just nothing new)
@@ -751,9 +712,9 @@ export function startApp(root: HTMLElement, deps: Deps): void {
       }
       const back = KEPT_PAGES.has(route.name) ? pageCache.get(pageKey(key)) : undefined
       if (back) pageCache.delete(pageKey(key))
-      if (back && now - back.at < PAGE_KEEP_MS && back.stamp === pageStamp()) { body = back.body; shownRoute = key; lateWaiting = null; restoreScroll = back.scroll; status = null; markFrom = null; followersMark = null; draw(); return } // (leaving Mentions ends its visit, as below)
+      if (back && now - back.at < PAGE_KEEP_MS && back.stamp === pageStamp()) { body = back.body; shownRoute = key; lateWaiting = null; restoreScroll = back.scroll; status = null; mentions.unmark(); draw(); return } // (leaving Mentions ends its visit, as below)
     }
-    if (key !== shownRoute) { body = null; shownRoute = key; lateWaiting = null; scrollToTop = true; profileMode = 'notes'; goToNote = route.name === 'note' ? route.id : null; if (route.name !== 'mentions') { markFrom = null; followersMark = null } }
+    if (key !== shownRoute) { body = null; shownRoute = key; lateWaiting = null; scrollToTop = true; profileMode = 'notes'; goToNote = route.name === 'note' ? route.id : null; if (route.name !== 'mentions') mentions.unmark() }
     if (route.name === 'settings' && photosOn) void loadBlossomList()
     if (route.name === 'settings' || route.name === 'help') { pageCache.clear(); status = null; body = null; draw(); return } // a change made there must show in every list
     // the same page again (the graph came, or numbers, or a title): quiet, it is only drawn once it is ready
@@ -831,25 +792,6 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     if (!w || w.paneId !== paneId) return null
     if (!paneId && w.key !== shownRoute) return null
     return h('div', { class: 'late-wrap' }, h('button', { type: 'button', class: 'late-notes', onClick: w.show }, '↑ ', t(lang, w.n === 1 ? 'lateNotesOne' : 'lateNotes', { n: w.n })))
-  }
-
-  /** Looks for what is new around my notes since the last visit to Mentions and shows how many things the filter lets through as a number on the tab. */
-  async function poll(): Promise<void> {
-    if (!me || !session || parseRoute(deps.location.hash).name === 'mentions') return
-    if (seenAt === null) loadSeen()
-    try {
-      fetcher.clear()
-      // only what is new since the last visit to Mentions (with two minutes of margin), unless it is time to check every follower again (then everything)
-      const base = activityOptions(), incremental = seenAt !== null && loadKnown() !== null && !base.verifyKnown
-      const opts = incremental ? { ...base, since: seenAt! - 120 } : base, a = await loadActivity(fetcher, ctx(), settings, opts)
-      const before = followerCount()
-      afterActivity(a, !!opts.verifyKnown)
-      if (loadKnown() === null) saveKnown(new Set(a.followers)) // the first look at followers only learns who they are
-      for (const k of a.followers) followersSeen.add(k)
-      if (seenAt === null) { markSeen(); draw(); return } // first run: start counting from now, do not greet with a pile
-      const n = countNew(a, seenAt, knownFollowers!).shown
-      if (n !== badge || followerCount() !== before) { badge = n; draw() }
-    } catch { /* a failed look says nothing */ }
   }
 
   /** Following, newest first, is a page people come back to: every minute (and on coming back to the app) a look for notes newer than its top.
@@ -1298,7 +1240,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
 
   /** The two lists behind the counts in Me. Following is your own list, exact; followers is what this app has seen (the same ~N as the count), so it says so. */
   async function peopleView(list: 'following' | 'followers', alive: () => boolean): Promise<HTMLElement> {
-    const followers = [...new Set([...(loadKnown() ?? []), ...followersSeen])] // oldest seen first
+    const followers = [...new Set([...(loadKnown() ?? []), ...mentions.followersSeen])] // oldest seen first
     const followerSet = new Set(followers)
     const keys = (list === 'following' ? [...session!.follows] : followers).reverse() // newest first
     const since = list === 'followers' ? loadSince() : {}
@@ -1356,7 +1298,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     const column = (id: 'following' | 'mentions' | 'me', title: string, nodes: (Node | null)[], extra: (Node | null)[] = []) =>
       h('section', { class: 'col', 'data-col': id }, h('h2', { class: 'col-title' }, h('span', {}, title), ...extra), id === 'following' ? lateButton('following') : null, ...nodes)
     const write = signer?.state === 'connected' ? h('button', { type: 'button', class: 'primary write', onClick: startNote }, icon('feather', 16), t(lang, 'newNote').replace(/…$/, '')) : null
-    const count = badge > 0 ? h('span', { class: 'badge', 'aria-label': `${badge}` }, badge > 9 ? '9+' : String(badge)) : null
+    const count = mentions.badge > 0 ? h('span', { class: 'badge', 'aria-label': `${mentions.badge}` }, mentions.badge > 9 ? '9+' : String(mentions.badge)) : null
     // never a fourth column (it squeezed the others too much): whatever opens (a thread, an account, a list, the Pick of the day) takes the place of Me, as the search does
     const inSlot = route.name === 'pick' || route.name === 'note' || route.name === 'user' || route.name === 'people' || route.name === 'article' || route.name === 'saved'
     const detailTitle = route.name === 'pick' ? t(lang, 'pickShort') : route.name === 'saved' ? t(lang, 'savedShort') : route.name === 'article' ? t(lang, 'article') : route.name === 'note' ? t(lang, 'thread') : route.name === 'people' ? t(lang, route.list === 'following' ? 'peopleFollowing' : 'peopleFollowers') : t(lang, 'account')
@@ -1409,7 +1351,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     if (shareConfirm && signer?.state !== 'connected') shareConfirm = null
     if (deleteConfirm && signer?.state !== 'connected') deleteConfirm = null
     if (followCtl.flow && signer?.state !== 'connected') followCtl.cancel()
-    const tab = (name: 'following' | 'mentions' | 'me', href: string) => h('a', { href, class: route.name === name ? 'tab on' : 'tab', 'data-tab': name, ...(route.name === name ? { 'aria-current': 'page' } : {}), onClick: (e: Event) => { if (route.name === name) { e.preventDefault(); toTop(); refresh() } } }, icon(name === 'following' ? 'people' : name === 'mentions' ? 'at' : 'person', 18), t(lang, name), name === 'mentions' && badge > 0 ? h('span', { class: 'badge', role: 'status', 'aria-label': t(lang, 'newItems', { n: badge }) }, badge > 9 ? '9+' : String(badge)) : null)
+    const tab = (name: 'following' | 'mentions' | 'me', href: string) => h('a', { href, class: route.name === name ? 'tab on' : 'tab', 'data-tab': name, ...(route.name === name ? { 'aria-current': 'page' } : {}), onClick: (e: Event) => { if (route.name === name) { e.preventDefault(); toTop(); refresh() } } }, icon(name === 'following' ? 'people' : name === 'mentions' ? 'at' : 'person', 18), t(lang, name), name === 'mentions' && mentions.badge > 0 ? h('span', { class: 'badge', role: 'status', 'aria-label': t(lang, 'newItems', { n: mentions.badge }) }, mentions.badge > 9 ? '9+' : String(mentions.badge)) : null)
     const input = h('input', { type: 'text', placeholder: t(lang, 'loginPlaceholder'), autocomplete: 'off', spellcheck: 'false', 'aria-label': t(lang, 'loginTitle') })
     const loginForm = h('form', { class: 'login card', onSubmit: (e: Event) => { e.preventDefault(); login(input.value) } },
       h('p', { class: 'tagline' }, t(lang, 'tagline')), h('h2', {}, t(lang, 'loginTitle')), h('p', {}, t(lang, 'loginHelp')), input, ' ', h('button', { type: 'submit', class: 'primary' }, t(lang, 'loginButton')),
