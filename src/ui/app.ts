@@ -13,7 +13,6 @@ import { loadPickNotes, parsePick, type DailyPick } from '../data/pick.js'
 import { loadPopular } from '../data/popular.js'
 import { articleInfo, loadArticle } from '../data/article.js'
 import { deletionTemplate } from '../core/deletion.js'
-import { aboutOf, aboutTemplate, MAX_ABOUT_CHARS, PROFILE_KIND } from '../core/profileedit.js'
 import { loadTrust, type TrustScore } from '../data/trust.js'
 import { fold, loadTagFeed, matchNotes, matchPeople, MIN_QUERY, parseTarget, searchNetwork, searchTag, SEARCH_RELAYS, tagOf, type Found, type SearchKind } from '../data/search.js'
 import { loadProfile, type ProfileInfo } from '../data/profile.js'
@@ -50,9 +49,10 @@ import { createAppearance } from './controllers/appearance.js'
 import { createTranslation } from './controllers/translation.js'
 import { createWallet } from './controllers/wallet.js'
 import { createFollow } from './controllers/follow.js'
+import { createAbout } from './controllers/about.js'
 import type { RelayReport } from '../net/relaycheck.js'
 import { ago, detectLang, problemText, t, type Key, type Lang } from './i18n.js'
-import { PAGE, POLL_KIND, translationBox, renderRescue, renderArticle, renderContent, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
+import { PAGE, POLL_KIND, translationBox, renderRescue, renderArticle, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
 import { reactionBar, renderSignArea, type Composer, type Flash, type Review } from './sign-ui.js'
 import { installHint, type Env } from './install.js'
 import { sprayersFrom } from '../core/spray.js'
@@ -174,10 +174,9 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   // following / muting (ui/controllers/follow.ts): the list read before and again right before signing, checked against what the reader was seen to have; created up here because the first draw can come before the code below runs
   const followCtl = createFollow({ kv, signer, fetcher, me: () => me, session: () => session, busy: () => busy, lang: () => lang, nowSec: () => nowSec(), nameOf: (pk) => nameOf(view(), pk), say: (kind, text, ms) => say(kind, text, ms), draw, load: () => void load(), send: (tpl, opts) => send(tpl, opts), closeResultIfAllOk: () => { if (result && !failedRelays(result.outcomes).length) result = null }, verifyWaitsMs: deps.verifyWaitsMs })
   const { followPanel, startFollow, acceptList, confirmFollow, loadKnownFollowing, saveKnownFollowing } = followCtl
-  // the reader's description (their profile's `about`) and its editor; declared up here because the first draw can come before the functions below run
-  let myProfile: NostrEvent | null | undefined // undefined: not read yet; null: none found
-  let aboutEdit: { text: string; busy: boolean; note: string | null } | null = null
-  let aboutBox: HTMLTextAreaElement | null = null // kept across redraws while editing, so what is typed and the cursor stay
+  // the reader's description (their profile's `about`) and its editor (ui/controllers/about.ts); created up here because the first draw can come before the functions below run
+  const aboutCtl = createAbout({ signer, fetcher, me: () => me, busy: () => busy, lang: () => lang, view: () => view(), nowSec: () => nowSec(), say: (kind, text, ms) => say(kind, text, ms), draw, send: (tpl, opts) => send(tpl, opts), closeResultIfAllOk: () => { if (result && !failedRelays(result.outcomes).length) result = null }, verifyWaitsMs: deps.verifyWaitsMs })
+  const { loadMyProfile, aboutArea } = aboutCtl
   let savedCache: { who: string | null; list: { event: NostrEvent; at: number }[] } = { who: null, list: [] } // notes saved for later (see savedNotes); up here because the first draw already reads it
   let followNamesAsked: string | null = null // whose follows' names were asked for (once, when the composer first opens)
   let deletedCache: { who: string | null; ids: Set<string> } = { who: null, ids: new Set() } // the notes the reader deleted (see deletedIds); up here because the first draw already reads it
@@ -308,7 +307,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   const followersSeen = new Set<string>() // everybody seen following you since this page opened (the known ones are in `knownFollowers`)
   /** How many accounts have been seen following the reader: only a lower bound (each relay knows part of them), and it only grows. Null while nothing has been looked at yet. */
   const followerCount = (): number | null => { const k = loadKnown(); return k === null && followersSeen.size === 0 ? null : new Set([...(k ?? []), ...followersSeen]).size }
-  const forgetAccount = () => { zapHistoryOpen = false; zapHistoryState = null; myBlossom = null; blossomFor = null; blossomDraft = null; listPages.clear(); rescueCtl.reset(); pageCache.clear(); myProfile = undefined; zapMap.clear(); wallet.reset(); aboutEdit = null; reachMap.clear(); reachAsked.clear(); reachAskedAt.clear(); quotedMap.clear(); trustMap.clear(); startBackground = null; backgroundRun = null; engagement = new Engagement(); for (const p of Object.values(panes)) { p.body = null; p.run++; p.resetScroll = true } detailKey = ''; followCtl.reset(); shareConfirm = null; lastVerify = 0; seenAt = null; markFrom = null; badge = 0; knownFollowers = null; followersMark = null; followersSeen.clear() }
+  const forgetAccount = () => { zapHistoryOpen = false; zapHistoryState = null; myBlossom = null; blossomFor = null; blossomDraft = null; listPages.clear(); rescueCtl.reset(); pageCache.clear(); zapMap.clear(); wallet.reset(); aboutCtl.reset(); reachMap.clear(); reachAsked.clear(); reachAskedAt.clear(); quotedMap.clear(); trustMap.clear(); startBackground = null; backgroundRun = null; engagement = new Engagement(); for (const p of Object.values(panes)) { p.body = null; p.run++; p.resetScroll = true } detailKey = ''; followCtl.reset(); shareConfirm = null; lastVerify = 0; seenAt = null; markFrom = null; badge = 0; knownFollowers = null; followersMark = null; followersSeen.clear() }
   const nowSec = () => Math.floor((deps.nowMs?.() ?? Date.now()) / 1000)
   const loadSeen = () => { const n = Number(safeGet(kv, seenKey())); seenAt = Number.isInteger(n) && n > 0 ? n : null }
   const markSeen = () => { seenAt = nowSec(); safeSet(kv, seenKey(), String(seenAt)); badge = 0 }
@@ -1384,64 +1383,6 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     const head = h('div', { class: 'account-top' }, avatarEl(me!, view(), 'lg'), h('div', {}, h('strong', {}, nameOf(view(), me!)), npubEl(me!, view()), countsLine()))
     return h('section', { class: 'account card' }, head, aboutArea())
   }
-  // The reader's description (the `about` of their profile): shown under their name, and editable with a signer. A profile is one event that a new one
-  // replaces whole, so the newest one is read right before signing and only `about` changes (see core/profileedit.ts).
-  async function loadMyProfile(): Promise<void> {
-    if (!me) return
-    const who = me
-    try { const p = await loadFollowList(fetcher, who, PROFILE_KIND); if (me === who) myProfile = p } catch { /* keeps what it had */ }
-  }
-  function aboutArea(): HTMLElement | null {
-    const canEdit = signer?.state === 'connected'
-    if (aboutEdit) {
-      if (!aboutBox) {
-        const box = aboutBox = h('textarea', { class: 'about-edit', rows: '5', maxlength: String(MAX_ABOUT_CHARS), 'aria-label': t(lang, 'aboutLabel') }) as HTMLTextAreaElement
-        box.value = aboutEdit.text
-        box.addEventListener('input', () => { if (aboutEdit) aboutEdit.text = box.value })
-        setTimeout(() => { if (box.isConnected) box.focus() }, 0)
-      } else if (aboutBox.value !== aboutEdit.text) aboutBox.value = aboutEdit.text
-      const box = aboutBox
-      box.disabled = aboutEdit.busy
-      return h('div', { class: 'about-area' },
-        box, aboutEdit.note ? h('p', { class: 'error', role: 'alert' }, aboutEdit.note) : null, h('p', { class: 'meta' }, t(lang, 'aboutPublic')),
-        h('p', { class: 'buttons' }, h('button', { type: 'button', class: 'primary', ...(aboutEdit.busy || busy ? { disabled: true } : {}), onClick: () => void saveAbout() }, t(lang, aboutEdit.busy ? 'aboutSaving' : 'aboutSave')), ' ', h('button', { type: 'button', class: 'link', ...(aboutEdit.busy ? { disabled: true } : {}), onClick: () => { aboutEdit = null; draw() } }, t(lang, 'cancel'))))
-    }
-    aboutBox = null
-    const about = aboutOf(myProfile)
-    if (!about && !canEdit) return null
-    return h('div', { class: 'about-area' },
-      about ? h('div', { class: 'about' }, renderContent(about, view())) : h('p', { class: 'meta' }, t(lang, myProfile === undefined ? 'aboutLoading' : 'aboutNone')),
-      canEdit && myProfile ? h('p', { class: 'buttons' }, h('button', { type: 'button', onClick: () => { aboutEdit = { text: about, busy: false, note: null }; draw() } }, t(lang, 'aboutEditButton'))) : null)
-  }
-  async function saveAbout(): Promise<void> {
-    const e = aboutEdit
-    if (!e || e.busy || !me || !signer || signer.state !== 'connected') return
-    const who = me, text = e.text.replace(/\r\n/g, '\n').trim()
-    e.busy = true; e.note = null; draw()
-    fetcher.clear()
-    let fresh: NostrEvent | null = null
-    try { fresh = await loadFollowList(fetcher, who, PROFILE_KIND, { quick: false }) } catch { fresh = null } // every relay: a fast one with an old copy must not undo a recent change made elsewhere
-    if (me !== who || aboutEdit !== e) return
-    e.busy = false
-    if (!fresh) { e.note = t(lang, 'aboutNoProfile'); return draw() } // never publish a profile from nothing: it would erase the real one
-    if (myProfile && fresh.id !== myProfile.id) { myProfile = fresh; e.note = t(lang, 'aboutChanged'); return draw() } // changed elsewhere meanwhile: look again before saving
-    myProfile = fresh
-    const template = aboutTemplate(fresh, text, nowSec())
-    if (!template) { if (aboutOf(fresh) === text) { aboutEdit = null; say('info', t(lang, 'aboutSame')) } else e.note = problemText(lang, 'profile'); return draw() }
-    aboutEdit = null
-    if (await send(template, { profileBase: fresh })) {
-      let confirmed = false
-      for (const wait of deps.verifyWaitsMs ?? [1500, 3000]) {
-        await new Promise((r) => setTimeout(r, wait))
-        try { fetcher.clear(); const after = await loadFollowList(fetcher, who, PROFILE_KIND); if (after) { myProfile = after; confirmed = aboutOf(after) === text } } catch { confirmed = false }
-        if (confirmed) break
-      }
-      if (result && !failedRelays(result.outcomes).length) result = null
-      say('info', t(lang, confirmed ? 'aboutSaved' : 'aboutUnconfirmed'), confirmed ? undefined : 7000)
-    } else aboutEdit = { ...e, text, busy: false }
-    draw()
-  }
-
   /** Wide screens: Following, Mentions and Me side by side, each scrolling on its own, and a panel on the right for the thread, account or list you opened. */
   function wideView(route: Route, signArea: HTMLElement | null, signOut: HTMLElement): HTMLElement {
     const column = (id: 'following' | 'mentions' | 'me', title: string, nodes: (Node | null)[], extra: (Node | null)[] = []) =>
@@ -1486,7 +1427,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     }
     const mainAnchor = anchorIn(root.querySelector('main.view'))
     const searching = !!searchInput && root.ownerDocument.activeElement === searchInput // read before building: moving the search page into the new view takes the cursor away
-    const editingAbout = !!aboutBox && root.ownerDocument.activeElement === aboutBox
+    const editingAbout = !!aboutCtl.box && root.ownerDocument.activeElement === aboutCtl.box
     // a box rebuilt by the draw (the composer) gets the cursor back where it was: typing goes on while the page fills in around it
     const typing = root.ownerDocument.activeElement as (HTMLTextAreaElement & { dataset: DOMStringMap }) | null
     const keep = typing?.dataset?.keepFocus ? { key: typing.dataset.keepFocus, start: typing.selectionStart, end: typing.selectionEnd } : null
@@ -1551,7 +1492,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     if (oldMain && newMain && !cached.some((b) => oldMain.contains(b))) reuseNotes(oldMain, newMain)
     place(root, fresh.map((x) => (x === newMain ? adopt(oldMain, x) : x))); markDrawn(root)
     if (searching && searchInput!.isConnected) searchInput!.focus({ preventScroll: true })
-    if (editingAbout && aboutBox?.isConnected) aboutBox.focus({ preventScroll: true })
+    if (editingAbout && aboutCtl.box?.isConnected) aboutCtl.box.focus({ preventScroll: true })
     // a question that just appeared (delete? share? zap?) gets the focus, so a keyboard or a screen reader lands on it; not while typing elsewhere
     const ask = root.querySelector<HTMLElement>('[role="alertdialog"]'), askKey = ask?.getAttribute('aria-label') ?? null
     if (ask && askKey !== askedLast && !keep && !searching && !editingAbout) { ask.tabIndex = -1; ask.focus({ preventScroll: true }) } // the question itself, not its first button: Enter must not delete or pay by accident
