@@ -5,7 +5,7 @@ import { canRepost, repostTemplate } from '../core/repost.js'
 import { commentTags, hashtagTags, mentionTags, mergeTags, quoteContent, quoteTags, reactionTags, replyTags } from '../core/compose.js'
 import { parseIdentity } from '../core/identity.js'
 import { mentionedKeys, shortNpub } from '../core/refs.js'
-import { COMMENT_KIND, isReply, threadRefs } from '../core/thread.js'
+import { COMMENT_KIND, isReply } from '../core/thread.js'
 import { judgeAll, tally, type Context, type Judged, type Settings } from '../core/verdict.js'
 import { loadNetwork } from '../data/network.js'
 import { loadHighlights } from '../data/highlights.js'
@@ -19,7 +19,6 @@ import { loadProfile, type ProfileInfo } from '../data/profile.js'
 import { loadFollowList, nextKnown } from '../data/followlist.js'
 import { loadFollowing, loadMentions, loadMine, loadNames, loadNote, loadThread, type Thread, type ThreadNode } from '../data/feed.js'
 import { Engagement, loadEngagement, normReaction } from '../data/engaged.js'
-import { loadReach, type Reach } from '../data/reach.js'
 import type { NwcConnection } from '../core/zapsend.js'
 import type { GetJson } from '../net/lnurl.js'
 import { BLOSSOM_SERVERS_KIND, serverListTemplate, imetaTag, MAX_PHOTO_BYTES, normalizeServer, serversFrom, sha256Hex, SUGGESTED_SERVERS, upload, uploadAuthTemplate, type Photo } from '../core/blossom.js'
@@ -27,7 +26,7 @@ import { preparePhoto } from './photo.js'
 import { zapHistory as readZapHistory, type ZapEntry } from '../core/zaphistory.js'
 import { ZAP_RECEIPT_KIND } from '../core/zap.js'
 import type { NwcMethod } from '../net/nwc.js'
-import { countNew, reactionTarget, groupReactions, groupReposts, loadActivity, mergeKnown, newFollowers, parseKnown, type Activity } from '../data/activity.js'
+import { countNew, groupReactions, groupReposts, loadActivity, mergeKnown, newFollowers, parseKnown, type Activity } from '../data/activity.js'
 import { contextOf, loadGraphInfo, loadOwnLists, pendingGraph, type Session } from '../data/session.js'
 import { DEFAULT_RELAYS, memo, queryAuthors, type Fetcher } from '../net/fetcher.js'
 import { fromOutbox } from '../data/outbox.js'
@@ -50,6 +49,7 @@ import { createTranslation } from './controllers/translation.js'
 import { createWallet } from './controllers/wallet.js'
 import { createFollow } from './controllers/follow.js'
 import { createAbout } from './controllers/about.js'
+import { createReach } from './controllers/reach.js'
 import type { RelayReport } from '../net/relaycheck.js'
 import { ago, detectLang, problemText, t, type Key, type Lang } from './i18n.js'
 import { PAGE, POLL_KIND, translationBox, renderRescue, renderArticle, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
@@ -226,10 +226,10 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   let current: Promise<boolean> | null = null // the action in progress
   let lastLoadAt = 0
   let engagement = new Engagement() // what the reader already did to each note
-  const reachMap = new Map<string, Reach>() // what each of the reader's notes got from others (reactions, reposts, replies), filled in after the page is up
-  const reachAsked = new Set<string>()
+  // what each of the reader's notes got from others (ui/controllers/reach.ts): asked for a few at a time once the page is up; created up here because a draw can come before the code below runs
+  const reach = createReach({ fetcher, me: () => me, session: () => session, ctx: () => ctx(), verify: deps.verify, nowMs: deps.nowMs, load: () => void load('all'), nameKeys })
+  const wantReach = reach.want, queueReach = reach.queue
   const listPages = new Map<string, number>() // how far "Show more" went in each list (a new draw keeps it; Refresh starts again)
-  const reachAskedAt = new Map<string, number>() // note -> when its numbers were asked for (unix seconds)
   // what notes on screen refer to, asked for a few at a time once the page is up (ui/controllers/queues.ts): quoted notes, article titles, other people's zaps
   const quoteQueue = createQuoteQueue({ fetcher, me: () => me, session: () => session, load: () => void load('all'), ctx: () => ctx(), settings: () => settings, nameKeys })
   const quotedMap = quoteQueue.map, wantQuote = quoteQueue.want
@@ -294,11 +294,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   const afterActivity = (a: Activity, verified: boolean) => {
     if (verified) lastVerify = deps.nowMs?.() ?? Date.now()
     // a reaction, repost or reply that arrived after a note's numbers were counted: count that note again (the PWA can stay open for hours)
-    const stale = new Set<string>()
-    const check = (id: string | undefined, at: number) => { const asked = reachAskedAt.get(id ?? ''); if (id && asked !== undefined && at >= asked - 60) stale.add(id) }
-    for (const j of [...a.reactions, ...a.reposts]) check(reactionTarget(j.event), j.event.created_at)
-    for (const j of a.notes) check(threadRefs(j.event).reply, j.event.created_at)
-    if (stale.size) { for (const id of stale) { reachAsked.delete(id); reachAskedAt.delete(id) } queueReach([...stale]) }
+    reach.recountAfter(a)
     if (!a.gone.length) return
     const gone = new Set(a.gone)
     for (const k of gone) followersSeen.delete(k)
@@ -307,7 +303,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   const followersSeen = new Set<string>() // everybody seen following you since this page opened (the known ones are in `knownFollowers`)
   /** How many accounts have been seen following the reader: only a lower bound (each relay knows part of them), and it only grows. Null while nothing has been looked at yet. */
   const followerCount = (): number | null => { const k = loadKnown(); return k === null && followersSeen.size === 0 ? null : new Set([...(k ?? []), ...followersSeen]).size }
-  const forgetAccount = () => { zapHistoryOpen = false; zapHistoryState = null; myBlossom = null; blossomFor = null; blossomDraft = null; listPages.clear(); rescueCtl.reset(); pageCache.clear(); zapMap.clear(); wallet.reset(); aboutCtl.reset(); reachMap.clear(); reachAsked.clear(); reachAskedAt.clear(); quotedMap.clear(); trustMap.clear(); startBackground = null; backgroundRun = null; engagement = new Engagement(); for (const p of Object.values(panes)) { p.body = null; p.run++; p.resetScroll = true } detailKey = ''; followCtl.reset(); shareConfirm = null; lastVerify = 0; seenAt = null; markFrom = null; badge = 0; knownFollowers = null; followersMark = null; followersSeen.clear() }
+  const forgetAccount = () => { zapHistoryOpen = false; zapHistoryState = null; myBlossom = null; blossomFor = null; blossomDraft = null; listPages.clear(); rescueCtl.reset(); pageCache.clear(); zapMap.clear(); wallet.reset(); aboutCtl.reset(); reach.clear(); quotedMap.clear(); trustMap.clear(); startBackground = null; backgroundRun = null; engagement = new Engagement(); for (const p of Object.values(panes)) { p.body = null; p.run++; p.resetScroll = true } detailKey = ''; followCtl.reset(); shareConfirm = null; lastVerify = 0; seenAt = null; markFrom = null; badge = 0; knownFollowers = null; followersMark = null; followersSeen.clear() }
   const nowSec = () => Math.floor((deps.nowMs?.() ?? Date.now()) / 1000)
   const loadSeen = () => { const n = Number(safeGet(kv, seenKey())); seenAt = Number.isInteger(n) && n > 0 ? n : null }
   const markSeen = () => { seenAt = nowSec(); safeSet(kv, seenKey(), String(seenAt)); badge = 0 }
@@ -323,7 +319,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   /** The notes on screen are not drawn again for this: each copy of the note gets its translation box put in, swapped or taken out. */
   const retranslate = (e: NostrEvent) => { for (const body of root.querySelectorAll(`article.note[data-id="${e.id}"] .body`)) { const old = body.nextElementSibling?.classList.contains('translation') ? body.nextElementSibling : null; const box = translationBox(e, view()); if (old && box) old.replaceWith(box); else if (old) old.remove(); else if (box) body.after(box) } }
   const rebar = (e: NostrEvent) => { for (const old of root.querySelectorAll(`article.note[data-id="${e.id}"] .actions`)) old.replaceWith(barFor(e)) }
-  const view = (): View => ({ pages: listPages, lang, names, photoServersOf, actions: signer ? actions : undefined, nowMs: deps.nowMs?.(), avatars: look.avatarStyle, followedTags, halloween: halloween(), christmas: christmas(), reach: (id: string) => reachMap.get(id), wantReach, ...(ai.cfg ? { translate: (e: NostrEvent, a?: 'go' | 'cancel' | 'hide') => void translateNote(e, a), translation: (id: string) => translations.get(id) } : {}), ...(deps.avatarProxy ? { emoji: (u: string) => `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=48` } : {}), picture: (pk: string, px: number) => { const u = look.realAvatars && (pk === me || !!session?.follows.has(pk)) ? pictures.get(pk) : undefined; return u && deps.avatarProxy ? `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=${px}` : u }, zapsOf: (id: string) => { const z = zapMap.get(id); if (z === undefined) wantZaps(id); return z ?? undefined }, quoted: (id: string) => quotedMap.get(id), wantQuote, suggestPeople: (word: string) => (session ? matchPeople(names, word, ctx(), 50).filter((p) => fold(p.name).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(fold(word)))).slice(0, 5) : []), articleTitle: (pk: string, d: string) => (articleTitles.has(`${pk}:${d}`) ? articleTitles.get(`${pk}:${d}`) ?? null : undefined), wantArticle, ...(me ? { saved: { has: (id: string) => savedNotes().some((x) => x.event.id === id), toggle: toggleSaved } } : {}), seen: rememberNotes, interests, deleted: deletedIds(), ...(me ? { self: me } : {}), ...(signer?.state === 'connected' && me ? { mute: (pk: string) => { if (pk !== me) void startFollow(pk, session?.muted.has(pk) ? 'unmute' : 'mute') }, isMuted: (pk: string) => !!session?.muted.has(pk), deleteNote: (e: NostrEvent) => { if (e.pubkey === me && e.kind === 1) { deleteConfirm = e; draw() } } } : {}), autoImages: (pk: string) => look.autoImages && !!session?.follows.has(pk), copy: (x) => deps.copy?.(x), hints: relays.slice(0, 2), ...(markFrom !== null ? { isNew: (e: NostrEvent) => e.created_at > markFrom! } : {}) })
+  const view = (): View => ({ pages: listPages, lang, names, photoServersOf, actions: signer ? actions : undefined, nowMs: deps.nowMs?.(), avatars: look.avatarStyle, followedTags, halloween: halloween(), christmas: christmas(), reach: reach.get, wantReach, ...(ai.cfg ? { translate: (e: NostrEvent, a?: 'go' | 'cancel' | 'hide') => void translateNote(e, a), translation: (id: string) => translations.get(id) } : {}), ...(deps.avatarProxy ? { emoji: (u: string) => `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=48` } : {}), picture: (pk: string, px: number) => { const u = look.realAvatars && (pk === me || !!session?.follows.has(pk)) ? pictures.get(pk) : undefined; return u && deps.avatarProxy ? `${deps.avatarProxy}?u=${encodeURIComponent(u)}&s=${px}` : u }, zapsOf: (id: string) => { const z = zapMap.get(id); if (z === undefined) wantZaps(id); return z ?? undefined }, quoted: (id: string) => quotedMap.get(id), wantQuote, suggestPeople: (word: string) => (session ? matchPeople(names, word, ctx(), 50).filter((p) => fold(p.name).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(fold(word)))).slice(0, 5) : []), articleTitle: (pk: string, d: string) => (articleTitles.has(`${pk}:${d}`) ? articleTitles.get(`${pk}:${d}`) ?? null : undefined), wantArticle, ...(me ? { saved: { has: (id: string) => savedNotes().some((x) => x.event.id === id), toggle: toggleSaved } } : {}), seen: rememberNotes, interests, deleted: deletedIds(), ...(me ? { self: me } : {}), ...(signer?.state === 'connected' && me ? { mute: (pk: string) => { if (pk !== me) void startFollow(pk, session?.muted.has(pk) ? 'unmute' : 'mute') }, isMuted: (pk: string) => !!session?.muted.has(pk), deleteNote: (e: NostrEvent) => { if (e.pubkey === me && e.kind === 1) { deleteConfirm = e; draw() } } } : {}), autoImages: (pk: string) => look.autoImages && !!session?.follows.has(pk), copy: (x) => deps.copy?.(x), hints: relays.slice(0, 2), ...(markFrom !== null ? { isNew: (e: NostrEvent) => e.created_at > markFrom! } : {}) })
   // "Same reply to many people": the recent notes of accounts that reply or mention the reader (or come through a followed #tag), looked at once each
   const sameToMany = new Map<string, number>(), sprayLooked = new Set<string>()
   let sprayBusy = false
@@ -396,34 +392,6 @@ export function startApp(root: HTMLElement, deps: Deps): void {
     if (!keys.length) return
     for (const k of keys) profileAsked.add(k)
     for (const [k, n] of await loadNames(fetcher, keys, pictures)) names.set(k, n)
-  }
-
-  /** Counts what the given notes got, a moment after the page is up, and builds the Me view once more with the numbers (the answers are remembered: no new questions). */
-  /** A note of the reader's drawn anywhere (Following, Mentions, a thread, the search…): its numbers are asked for, a few at a time. */
-  const reachWanted = new Set<string>()
-  let reachTimer: ReturnType<typeof setTimeout> | undefined
-  function wantReach(id: string): void {
-    if (reachAsked.has(id) || reachWanted.has(id)) return
-    reachWanted.add(id)
-    clearTimeout(reachTimer); reachTimer = setTimeout(() => { const ids = [...reachWanted]; reachWanted.clear(); queueReach(ids) }, 200)
-  }
-  function queueReach(ids: string[]): void {
-    const todo = ids.filter((id) => !reachAsked.has(id))
-    if (!todo.length) return
-    const now = Math.floor((deps.nowMs?.() ?? Date.now()) / 1000)
-    for (const id of todo) { reachAsked.add(id); reachAskedAt.set(id, now) }
-    const who = me, s = session
-    setTimeout(() => {
-      if (!who || me !== who || session !== s) return
-      void loadReach(fetcher, todo, ctx(), deps.verify).then(async (found) => {
-        if (me !== who || session !== s) return
-        for (const [id, r] of found) reachMap.set(id, r)
-        if (!found.size) return
-        void load('all') // the numbers at once; the names of who reacted are only needed when the list is opened
-        await nameKeys([...new Set([...found.values()].flatMap((r) => [...(r.who?.reactions.flatMap(([, k]) => k) ?? []), ...(r.who?.reposts ?? [])]))].slice(0, 300)).catch(() => {}) // the names the list of who reacted needs
-        void load('all') // again, with the names (the answers are remembered: nothing is asked again)
-      }).catch(() => { /* a failed count only means no numbers */ })
-    }, 150)
   }
 
   /** Each entry of the Pick of the day: its title, its summary and the note itself (or a word saying the relays did not return it). */
@@ -939,7 +907,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     if (main) { if (typeof main.scrollTo === 'function') main.scrollTo({ top: 0, behavior: 'smooth' }); else main.scrollTop = 0 }
   }
   /** Reads everything again from the relays (an installed app has no pull-to-refresh). */
-  function refresh(): void { listPages.clear(); pickCache = null; pageCache.clear(); fetcher.clear(); profileAsked.clear(); lateNotes.clear(); latePending.clear(); lateWaiting = null; zapMap.clear(); articleTitles.clear(); reachMap.clear(); reachAsked.clear(); reachAskedAt.clear(); quotedMap.clear(); trustMap.clear(); session = null; loudLoad = true; void load() }
+  function refresh(): void { listPages.clear(); pickCache = null; pageCache.clear(); fetcher.clear(); profileAsked.clear(); lateNotes.clear(); latePending.clear(); lateWaiting = null; zapMap.clear(); articleTitles.clear(); reach.clear(); quotedMap.clear(); trustMap.clear(); session = null; loudLoad = true; void load() }
 
   const flat = (nodes: ThreadNode[]): Judged[] => nodes.flatMap((n) => [n.item, ...flat(n.children)])
 
