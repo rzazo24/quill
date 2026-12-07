@@ -32,12 +32,12 @@ import { nwcCall, type NwcMethod } from '../net/nwc.js'
 import { countNew, reactionTarget, groupReactions, groupReposts, loadActivity, mergeKnown, newFollowers, parseKnown, type Activity } from '../data/activity.js'
 import { contextOf, loadGraphInfo, loadOwnLists, pendingGraph, type Session } from '../data/session.js'
 import { DEFAULT_RELAYS, memo, queryAuthors, type Fetcher } from '../net/fetcher.js'
-import { fromOutbox, inboxRelaysFor } from '../data/outbox.js'
-import { failedRelays, type Outcome, type Publisher } from '../net/publisher.js'
-import { Delivery, DELAYS } from '../net/delivery.js'
+import { fromOutbox } from '../data/outbox.js'
+import { failedRelays, type Publisher } from '../net/publisher.js'
+import { Delivery } from '../net/delivery.js'
 import { checkConfig, hostOf, PRESETS, translate as aiTranslate, underLimit, type AiConfig } from '../core/translate.js'
 import { isLockedError } from '../sign/signer.js'
-import { PipelineError, signAndPublish, signOnly, type Published, type SignerApi, type Step } from '../sign/pipeline.js'
+import { PipelineError, signOnly, type Published, type SignerApi, type Step } from '../sign/pipeline.js'
 import { newestPerAuthor } from '../data/lists.js'
 import { formatSats } from '../core/zap.js'
 import { checkTemplate, MAX_NOTE_CHARS, withClientTag, type Template } from '../sign/policy.js'
@@ -48,6 +48,7 @@ import { parseRoute, type Route } from './route.js'
 import { createRelayCheck } from './controllers/relay-check.js'
 import { createRescue } from './controllers/rescue.js'
 import { createArticleTitles, createQuoteQueue, createZapQueue } from './controllers/queues.js'
+import { createPublishing } from './controllers/publishing.js'
 import type { RelayReport } from '../net/relaycheck.js'
 import { ago, detectLang, problemText, setFestive, t, type Key, type Lang } from './i18n.js'
 import { PAGE, POLL_KIND, type TranslationState, translationBox, renderRescue, renderArticle, renderContent, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
@@ -1260,29 +1261,12 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     else say('error', t(lang, 'e_not_signed', { why: (e instanceof Error ? e.message : String(e)).trim() || t(lang, 'noReason') }))
   }
 
-  async function send(template: Template, opts: { followBase?: NostrEvent | null; me?: string; profileBase?: NostrEvent; deleteTarget?: NostrEvent } = {}): Promise<boolean> {
-    if (!signer || !publisher) return false
-    // Still waiting for the signer to answer an earlier tap (e.g. Clave was closed): a new tap replaces it, so opening Clave and tapping again works.
-    // Once the signature is made and the event is being sent, a second tap is ignored (no double posts).
-    if (busy && step === 'waiting') { signing?.abort(); await current?.catch(() => {}) } else if (busy) return false
-    busy = true; flash = null; result = null; const mine = signing = new AbortController(); draw()
-    current = (async () => {
-      try {
-        result = await signAndPublish({ signer, publisher, kv, now: deps.nowMs, signal: mine.signal, followBase: opts.followBase, ...(opts.profileBase ? { profileBase: opts.profileBase } : {}), ...(opts.deleteTarget ? { deleteTarget: opts.deleteTarget } : {}) }, clientTag ? withClientTag(template) : template, (s) => { step = s; draw() })
-        // replies, mentions and reactions also go where the people they name read (their relay list's "read" relays), so they reach them even if they read nowhere else
-        if (result && sendInbox && me && [1, COMMENT_KIND, 7].includes(result.event.kind)) {
-          const extra = await inboxRelaysFor(fetcher, result.event, me, relays).catch(() => [] as string[])
-          if (extra.length) { const more: Record<string, Outcome> = await publisher.publish(result.event, extra).catch(() => ({})); result = { ...result, extra: Object.fromEntries(extra.map((u) => [u, more[u] ?? 'no answer from the relay'])) } } // kept apart: not the reader's relays, so not counted, not retried
-        }
-        step = null; fetcher.clear()
-        if (result && delivery) { delivery.track(result.event, result.outcomes); setTimeout(() => void tickDelivery(), DELAYS[0]! + 1000) }
-        const shown = result
-        if (shown && !failedRelays(shown.outcomes).length) setTimeout(() => { if (result === shown) { result = null; draw() } }, 5000) // all went well: the card goes by itself
-        return true
-      } catch (e) { step = null; if (!(mine.signal.aborted && signing !== mine)) sayPipelineError(e); return false } finally { if (signing === mine) { busy = false; signing = null } draw() }
-    })()
-    return current
-  }
+  // signing and sending, the extra copy where the named people read, the delivery checks and the retry (ui/controllers/publishing.ts); the state stays here
+  const { send, retry, tickDelivery } = createPublishing({
+    state: { get result() { return result }, set result(v) { result = v }, get busy() { return busy }, set busy(v) { busy = v }, get step() { return step }, set step(v) { step = v }, get signing() { return signing }, set signing(v) { signing = v }, get current() { return current }, set current(v) { current = v } },
+    signer, publisher, kv, fetcher, delivery, nowMs: deps.nowMs, me: () => me, relays: () => relays, clientTag: () => clientTag, sendInbox: () => sendInbox, clearFlash: () => { flash = null }, onError: sayPipelineError, draw,
+  })
+
 
   function templateFor(text: string, target?: NostrEvent, mode: Composer['mode'] = target ? 'reply' : 'note', photos: Photo[] = []): Template {
     const t0 = baseTemplate(text, target, mode)
@@ -1542,27 +1526,6 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     }
     draw()
   }
-  /** A look by the delivery checker; if the result card is still open, the relays that got the event since are shown as done (and an all-done card goes by itself). */
-  async function tickDelivery(): Promise<void> {
-    if (!delivery) return
-    await delivery.tick().catch(() => undefined)
-    const r = result
-    if (!r) return
-    const failed = failedRelays(r.outcomes)
-    if (!failed.length) return
-    const still = new Set(delivery.pending().find((p) => p.event.id === r.event.id)?.relays ?? [])
-    const landed = failed.filter((u) => !still.has(u))
-    if (!landed.length || result !== r) return
-    const now = { ...r, outcomes: { ...r.outcomes, ...Object.fromEntries(landed.map((u) => [u, 'ok'])) } }
-    result = now; draw()
-    if (!failedRelays(now.outcomes).length) setTimeout(() => { if (result === now) { result = null; draw() } }, 5000)
-  }
-  async function retry(): Promise<void> {
-    if (!result || !publisher || busy) return
-    busy = true; step = 'sending'; draw()
-    try { const again = await publisher.publish(result.event, failedRelays(result.outcomes)); result = { ...result, outcomes: { ...result.outcomes, ...again } } } finally { busy = false; step = null; draw() }
-  }
-
   /** Display names for some keys, asked of the relays only for the ones not known yet. */
   async function nameKeys(keys: string[]): Promise<void> {
     const missing = [...new Set(keys)].filter(needsProfile)
