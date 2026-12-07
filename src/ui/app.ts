@@ -21,7 +21,7 @@ import { followPubkeys, followTemplate, listKindOf, MUTE_LIST_KIND, type FollowA
 import { addBackup, checkBase, loadFollowList, nextKnown, parseBackups } from '../data/followlist.js'
 import { loadFollowing, loadMentions, loadMine, loadNames, loadNote, loadThread, type Thread, type ThreadNode } from '../data/feed.js'
 import { Engagement, loadEngagement, normReaction } from '../data/engaged.js'
-import { loadReach, loadOthersReach, type Reach } from '../data/reach.js'
+import { loadReach, type Reach } from '../data/reach.js'
 import { invoiceMatches, lnurlOf, MAX_ZAP_COMMENT, MAX_ZAP_SATS, parseNwc, payUrlOf, zapRequestTemplate, type NwcConnection } from '../core/zapsend.js'
 import { getJson, payInfo, zapInvoice, ZapError, type GetJson } from '../net/lnurl.js'
 import { BLOSSOM_SERVERS_KIND, serverListTemplate, imetaTag, MAX_PHOTO_BYTES, normalizeServer, serversFrom, sha256Hex, SUGGESTED_SERVERS, upload, uploadAuthTemplate, type Photo } from '../core/blossom.js'
@@ -47,6 +47,7 @@ import { renderRelayCheck } from './relaycheck-ui.js'
 import { parseRoute, type Route } from './route.js'
 import { createRelayCheck } from './controllers/relay-check.js'
 import { createRescue } from './controllers/rescue.js'
+import { createArticleTitles, createQuoteQueue, createZapQueue } from './controllers/queues.js'
 import type { RelayReport } from '../net/relaycheck.js'
 import { ago, detectLang, problemText, setFestive, t, type Key, type Lang } from './i18n.js'
 import { PAGE, POLL_KIND, type TranslationState, translationBox, renderRescue, renderArticle, renderContent, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
@@ -253,71 +254,13 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   const reachAsked = new Set<string>()
   const listPages = new Map<string, number>() // how far "Show more" went in each list (a new draw keeps it; Refresh starts again)
   const reachAskedAt = new Map<string, number>() // note -> when its numbers were asked for (unix seconds)
-  // notes quoted inside other notes: asked for together once the page is up, then the view is built again with them inside
-  const quotedMap = new Map<string, Judged | null>()
-  // titles of the articles referenced in notes, asked once each; the page is drawn again when they arrive
-  const articleTitles = new Map<string, string | null>()
-  function wantArticle(pubkey: string, identifier: string, relays?: string[]): void {
-    const key = `${pubkey}:${identifier}`
-    if (articleTitles.has(key) || !session) return
-    articleTitles.set(key, null)
-    const who = me
-    void loadArticle(fetcher, pubkey, identifier, relays ?? []).then((e) => {
-      if (me !== who) return
-      const title = e ? articleInfo(e).title : ''
-      articleTitles.set(key, title || null)
-      if (title) void load('all')
-    }, () => {})
-  }
-  // the zaps of other people's notes (only the zaps): asked for the notes as they are drawn, a moment later, in one go; the page is drawn again if any came
-  const zapMap = new Map<string, Reach | null>(), zapWanted = new Set<string>()
-  let zapTimer: ReturnType<typeof setTimeout> | undefined
-  function wantZaps(id: string): void {
-    if (zapMap.has(id) || zapWanted.has(id) || !me) return
-    zapWanted.add(id)
-    clearTimeout(zapTimer); zapTimer = setTimeout(() => void fetchZaps(), 300)
-  }
-  async function fetchZaps(): Promise<void> {
-    const ids = [...zapWanted]; zapWanted.clear()
-    if (!ids.length || !session || !me) return
-    for (const id of ids) zapMap.set(id, null) // asked: not again (a refresh asks again)
-    const who = me
-    let found = new Map<string, Reach>()
-    try { found = await loadOthersReach(fetcher, ids, ctx(), deps.verify) } catch { return }
-    if (me !== who || !found.size) return
-    for (const [id, r] of found) zapMap.set(id, r)
-    await nameKeys([...new Set([...found.values()].flatMap((r) => (r.who?.zaps ?? []).map(([k]) => k).filter((k): k is string => !!k)))]).catch(() => {})
-    if (me === who) void load('all')
-  }
-  const quoteWanted = new Set<string>(), quoteHints = new Map<string, string[]>() // where each quote says its note can be found
-  let quoteTimer: ReturnType<typeof setTimeout> | undefined
-  function wantQuote(id: string, relays?: string[]): void {
-    if (relays?.length && !quoteHints.has(id)) quoteHints.set(id, relays)
-    if (quotedMap.has(id) || quoteWanted.has(id)) return
-    quoteWanted.add(id)
-    clearTimeout(quoteTimer); quoteTimer = setTimeout(() => void fetchQuotes(), 150)
-  }
-  async function fetchQuotes(): Promise<void> {
-    const ids = [...quoteWanted].filter((id) => !quotedMap.has(id)).slice(0, 100)
-    quoteWanted.clear()
-    if (!ids.length || !session || !me) return
-    const who = me
-    let found: NostrEvent[] = []
-    try { found = await fetcher.query({ ids, limit: ids.length }) } catch { /* not found: the button stays */ } // any kind: what is not a note is named in its place
-    // the quick question stops at a majority of the relays: a note held by only one of them (or by the relay its quote names) is asked for again,
-    // this time waiting for every relay and asking those named relays too
-    const missing = ids.filter((id) => !found.some((e) => e.id === id))
-    if (missing.length && me === who) {
-      const also = [...new Set(missing.flatMap((id) => quoteHints.get(id) ?? []))].slice(0, 4)
-      try { found = [...found, ...await fetcher.query({ ids: missing, limit: missing.length }, { quick: false, also })] } catch { /* still not found */ }
-    }
-    if (me !== who || !session) return
-    const judged = judgeAll(found.filter((e) => ids.includes(e.id)), ctx(), settings)
-    for (const id of ids) quotedMap.set(id, judged.find((j) => j.event.id === id) ?? null)
-    if (!judged.length) return
-    await nameKeys(judged.map((j) => j.event.pubkey)).catch(() => {})
-    if (me === who) void load('all')
-  }
+  // what notes on screen refer to, asked for a few at a time once the page is up (ui/controllers/queues.ts): quoted notes, article titles, other people's zaps
+  const quoteQueue = createQuoteQueue({ fetcher, me: () => me, session: () => session, load: () => void load('all'), ctx: () => ctx(), settings: () => settings, nameKeys })
+  const quotedMap = quoteQueue.map, wantQuote = quoteQueue.want
+  const articleQueue = createArticleTitles({ fetcher, me: () => me, session: () => session, load: () => void load('all') })
+  const articleTitles = articleQueue.titles, wantArticle = articleQueue.want
+  const zapQueue = createZapQueue({ fetcher, me: () => me, session: () => session, load: () => void load('all'), ctx: () => ctx(), verify: deps.verify, nameKeys })
+  const zapMap = zapQueue.map, wantZaps = zapQueue.want
   // The follow graph and the reader's own reactions come AFTER the first screen is on the page (checking hundreds of signatures keeps the browser too busy to answer the
   // feed's own queries: starting them together made the feed wait for them). `startBackground` is set when the account is loaded; `background()` runs it once.
   let startBackground: (() => Promise<void>) | null = null
