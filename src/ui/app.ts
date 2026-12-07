@@ -1,10 +1,10 @@
 // The app: a login, two lists (following, mentions), a thread view, and — when a signer is configured — writing, replying and reacting through the
 // user's remote signer. State lives here; everything else is a function of it.
-import { nip19, verifyEvent, type Event as NostrEvent } from 'nostr-tools'
+import { verifyEvent, type Event as NostrEvent } from 'nostr-tools'
 import { canRepost, repostTemplate } from '../core/repost.js'
 import { commentTags, hashtagTags, mentionTags, mergeTags, quoteContent, quoteTags, reactionTags, replyTags } from '../core/compose.js'
 import { parseIdentity } from '../core/identity.js'
-import { mentionedKeys, refs, shortNpub } from '../core/refs.js'
+import { mentionedKeys, shortNpub } from '../core/refs.js'
 import { COMMENT_KIND, isReply, threadRefs } from '../core/thread.js'
 import { judgeAll, tally, type Context, type Judged, type Settings } from '../core/verdict.js'
 import { loadNetwork } from '../data/network.js'
@@ -45,6 +45,7 @@ import { checkTemplate, MAX_NOTE_CHARS, withClientTag, type Template } from '../
 import { adopt, h, markDrawn, place, reuseNotes } from './dom.js'
 import { cobweb, icon, logo, pumpkin, snowflakes, tree } from './icons.js'
 import { renderRelayCheck } from './relaycheck-ui.js'
+import { parseRoute, type Route } from './route.js'
 import type { RelayReport } from '../net/relaycheck.js'
 import { ago, detectLang, problemText, setFestive, t, type Key, type Lang } from './i18n.js'
 import { PAGE, POLL_KIND, type TranslationState, translationBox, renderRescue, type RescueState, renderArticle, renderContent, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
@@ -95,32 +96,11 @@ export interface Deps {
   verify?: (e: NostrEvent) => boolean
 }
 
-type Route = { name: 'following' } | { name: 'search' } | { name: 'saved' } | { name: 'pick' } | { name: 'article'; naddr: string; pubkey: string; identifier: string; relays: string[] } | { name: 'mentions' } | { name: 'me' } | { name: 'settings'; focus?: 'filter' | 'relays' } | { name: 'help' } | { name: 'user'; pubkey: string } | { name: 'people'; list: 'following' | 'followers' } | { name: 'note'; id: string; from?: string }
 /** Someone with no account who opens a link to a note: they read that one public note and its replies, exactly as they are. No follows, no mutes, no rule that hides anything. */
 const GUEST_CONTEXT: Context = { me: '', follows: new Set(), muted: new Set(), mutedWords: [], graph: { loaded: false, distance: () => null } }
 const GUEST_SETTINGS: Settings = { rules: { repeatedText: false, sameToMany: false, burst: false, linkOnly: false, mentionFlood: false, notText: false, outsideNetwork: false }, maxDistance: 2, burstEvents: 5 }
 
-export function parseRoute(hash: string): Route {
-  const m = /^#\/note\/([^?]+)(?:\?from=([^&]*))?$/i.exec(hash)
-  if (m) {
-    const raw = m[1]!, from = /^[0-9a-f]{64}$/i.test(m[2] ?? '') ? m[2]!.toLowerCase() : undefined // the note this one was opened from (a quoted-note chip), if any
-    const note = (id: string): Route => ({ name: 'note', id, ...(from && from !== id ? { from } : {}) })
-    if (/^[0-9a-f]{64}$/i.test(raw)) return note(raw.toLowerCase())
-    try {
-      const d = nip19.decode(raw)
-      if (d.type === 'note') return note(d.data)
-      if (d.type === 'nevent') return note(d.data.id)
-    } catch { /* not a note id */ }
-  }
-  const art = /^#\/article\/(naddr1[a-z0-9]+)$/i.exec(hash)
-  if (art) { const p = refs(`nostr:${art[1]!.toLowerCase()}`)[0]; if (p?.type === 'article') return { name: 'article', naddr: p.naddr, pubkey: p.pubkey, identifier: p.identifier, relays: p.relays ?? [] } }
-  if (hash === '#/me/saved') return { name: 'saved' }
-  if (hash === '#/pick') return { name: 'pick' }
-  if (hash === '#/me/following' || hash === '#/me/followers') return { name: 'people', list: hash === '#/me/following' ? 'following' : 'followers' }
-  const u = /^#\/user\/(.+)$/.exec(hash)
-  if (u) { const r = parseIdentity(decodeURIComponent(u[1]!)); if (r.ok) return { name: 'user', pubkey: r.pubkey } } // an account: its key in hex, npub or nprofile
-  return hash === '#/search' || /^#\/tag\/[^/]+$/.test(hash) ? { name: 'search' } : hash === '#/mentions' ? { name: 'mentions' } : hash === '#/me' ? { name: 'me' } : hash === '#/help' ? { name: 'help' } : hash === '#/settings' ? { name: 'settings' } : hash === '#/settings/filter' ? { name: 'settings', focus: 'filter' } : hash === '#/settings/relays' ? { name: 'settings', focus: 'relays' } : { name: 'following' }
-}
+export { parseRoute }
 
 export function startApp(root: HTMLElement, deps: Deps): void {
   const fetcher = memo(deps.fetcher)
