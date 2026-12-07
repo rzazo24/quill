@@ -17,8 +17,7 @@ import { aboutOf, aboutTemplate, MAX_ABOUT_CHARS, PROFILE_KIND } from '../core/p
 import { loadTrust, type TrustScore } from '../data/trust.js'
 import { fold, loadTagFeed, matchNotes, matchPeople, MIN_QUERY, parseTarget, searchNetwork, searchTag, SEARCH_RELAYS, tagOf, type Found, type SearchKind } from '../data/search.js'
 import { loadProfile, type ProfileInfo } from '../data/profile.js'
-import { followPubkeys, followTemplate, listKindOf, MUTE_LIST_KIND, type FollowAction } from '../core/follow.js'
-import { addBackup, checkBase, loadFollowList, nextKnown, parseBackups } from '../data/followlist.js'
+import { loadFollowList, nextKnown } from '../data/followlist.js'
 import { loadFollowing, loadMentions, loadMine, loadNames, loadNote, loadThread, type Thread, type ThreadNode } from '../data/feed.js'
 import { Engagement, loadEngagement, normReaction } from '../data/engaged.js'
 import { loadReach, type Reach } from '../data/reach.js'
@@ -50,10 +49,11 @@ import { createPublishing } from './controllers/publishing.js'
 import { createAppearance } from './controllers/appearance.js'
 import { createTranslation } from './controllers/translation.js'
 import { createWallet } from './controllers/wallet.js'
+import { createFollow } from './controllers/follow.js'
 import type { RelayReport } from '../net/relaycheck.js'
 import { ago, detectLang, problemText, t, type Key, type Lang } from './i18n.js'
 import { PAGE, POLL_KIND, translationBox, renderRescue, renderArticle, renderContent, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
-import { reactionBar, renderSignArea, type Composer, type Flash, type FollowPanel, type Review } from './sign-ui.js'
+import { reactionBar, renderSignArea, type Composer, type Flash, type Review } from './sign-ui.js'
 import { installHint, type Env } from './install.js'
 import { sprayersFrom } from '../core/spray.js'
 import { MAX_TAGS, parseTags, parseFeedMode, parseLang, parseReposts, parseSettings, parseWords, safeGet, safeSet, type FeedMode, type KV } from './store.js'
@@ -171,13 +171,9 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   let confirmingList = false
   let confirmingDisconnect = false
   let confirmingSignOut = false // Sign out also asks first: it forgets the account on this device
-  // following: the list as the reader was seen to have it (a new list is refused if the one found lacks many of these), and the panel in progress
-  const followingKey = () => `following:${me}`
-  let knownFollowing: Set<string> | null = null
-  const loadKnownFollowing = () => { knownFollowing ??= parseKnown(safeGet(kv, followingKey())); return knownFollowing }
-  const saveKnownFollowing = (s: Set<string>) => { knownFollowing = s; safeSet(kv, followingKey(), JSON.stringify([...s])) }
-  type FollowFlow = { stage: 'checking'; pubkey: string; action: FollowAction } | { stage: 'confirm'; pubkey: string; action: FollowAction; base: NostrEvent | null; changed: boolean } | { stage: 'refuse'; pubkey: string; action: FollowAction; why: 'none' | 'shrunk'; known: number; found: number; base: NostrEvent | null }
-  let followFlow: FollowFlow | null = null
+  // following / muting (ui/controllers/follow.ts): the list read before and again right before signing, checked against what the reader was seen to have; created up here because the first draw can come before the code below runs
+  const followCtl = createFollow({ kv, signer, fetcher, me: () => me, session: () => session, busy: () => busy, lang: () => lang, nowSec: () => nowSec(), nameOf: (pk) => nameOf(view(), pk), say: (kind, text, ms) => say(kind, text, ms), draw, load: () => void load(), send: (tpl, opts) => send(tpl, opts), closeResultIfAllOk: () => { if (result && !failedRelays(result.outcomes).length) result = null }, verifyWaitsMs: deps.verifyWaitsMs })
+  const { followPanel, startFollow, acceptList, confirmFollow, loadKnownFollowing, saveKnownFollowing } = followCtl
   // the reader's description (their profile's `about`) and its editor; declared up here because the first draw can come before the functions below run
   let myProfile: NostrEvent | null | undefined // undefined: not read yet; null: none found
   let aboutEdit: { text: string; busy: boolean; note: string | null } | null = null
@@ -312,7 +308,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   const followersSeen = new Set<string>() // everybody seen following you since this page opened (the known ones are in `knownFollowers`)
   /** How many accounts have been seen following the reader: only a lower bound (each relay knows part of them), and it only grows. Null while nothing has been looked at yet. */
   const followerCount = (): number | null => { const k = loadKnown(); return k === null && followersSeen.size === 0 ? null : new Set([...(k ?? []), ...followersSeen]).size }
-  const forgetAccount = () => { zapHistoryOpen = false; zapHistoryState = null; myBlossom = null; blossomFor = null; blossomDraft = null; listPages.clear(); rescueCtl.reset(); pageCache.clear(); myProfile = undefined; zapMap.clear(); wallet.reset(); aboutEdit = null; reachMap.clear(); reachAsked.clear(); reachAskedAt.clear(); quotedMap.clear(); trustMap.clear(); startBackground = null; backgroundRun = null; engagement = new Engagement(); for (const p of Object.values(panes)) { p.body = null; p.run++; p.resetScroll = true } detailKey = ''; followFlow = null; knownFollowing = null; shareConfirm = null; lastVerify = 0; seenAt = null; markFrom = null; badge = 0; knownFollowers = null; followersMark = null; followersSeen.clear() }
+  const forgetAccount = () => { zapHistoryOpen = false; zapHistoryState = null; myBlossom = null; blossomFor = null; blossomDraft = null; listPages.clear(); rescueCtl.reset(); pageCache.clear(); myProfile = undefined; zapMap.clear(); wallet.reset(); aboutEdit = null; reachMap.clear(); reachAsked.clear(); reachAskedAt.clear(); quotedMap.clear(); trustMap.clear(); startBackground = null; backgroundRun = null; engagement = new Engagement(); for (const p of Object.values(panes)) { p.body = null; p.run++; p.resetScroll = true } detailKey = ''; followCtl.reset(); shareConfirm = null; lastVerify = 0; seenAt = null; markFrom = null; badge = 0; knownFollowers = null; followersMark = null; followersSeen.clear() }
   const nowSec = () => Math.floor((deps.nowMs?.() ?? Date.now()) / 1000)
   const loadSeen = () => { const n = Number(safeGet(kv, seenKey())); seenAt = Number.isInteger(n) && n > 0 ? n : null }
   const markSeen = () => { seenAt = nowSec(); safeSet(kv, seenKey(), String(seenAt)); badge = 0 }
@@ -952,15 +948,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
   function sourceCard(source: Judged | null): HTMLElement | null {
     return source ? h('section', { class: 'quoted-from' }, h('p', { class: 'meta' }, t(lang, 'quotedFrom')), renderJudged(source, view())) : null
   }
-  /** What the sign area shows of a follow / unfollow in progress. */
-  function followPanel(): FollowPanel | null {
-    const f = followFlow
-    if (!f) return null
-    if (f.stage === 'checking') return { stage: 'checking', action: f.action }
-    if (f.stage === 'refuse') return { stage: 'refuse', action: f.action, why: f.why, known: f.known, found: f.found }
-    const before = f.base ? followPubkeys(f.base).length : 0
-    return { stage: 'confirm', who: nameOf(view(), f.pubkey), action: f.action, before, after: before + (f.action === 'follow' || f.action === 'mute' ? 1 : -1), changed: f.changed }
-  }
+
 
   /** "Back": to where you came from (the browser's history), or to the start when there is none. */
   const backLink = () => h('a', { class: 'back', href: '#/', onClick: (e: Event) => { e.preventDefault(); if (deps.goBack) deps.goBack(); else deps.setHash('') } }, icon('back', 16), t(lang, 'back'))
@@ -982,7 +970,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     const relation = info.pubkey === me ? 'you' : session!.muted.has(info.pubkey) ? 'muted' : session!.follows.has(info.pubkey) ? 'follow' : 'none'
     const shown = notes.filter((n) => isReply(n.event) === (profileMode === 'replies'))
     const canFollow = signer?.state === 'connected' && info.pubkey !== me
-    return h('div', { class: 'stack' }, backLink(), renderProfileHead(info, relation, view(), canFollow ? { following: session!.follows.has(info.pubkey), muted: session!.muted.has(info.pubkey), busy: !!followFlow || busy, onToggle: () => void startFollow(info.pubkey, session!.follows.has(info.pubkey) ? 'unfollow' : 'follow'), onMute: () => void startFollow(info.pubkey, session!.muted.has(info.pubkey) ? 'unmute' : 'mute') } : undefined), info.pubkey === me ? null : renderTrust(trustMap.get(info.pubkey), view()), renderProfileMode(profileMode, (m) => { profileMode = m; void load() }, view()),
+    return h('div', { class: 'stack' }, backLink(), renderProfileHead(info, relation, view(), canFollow ? { following: session!.follows.has(info.pubkey), muted: session!.muted.has(info.pubkey), busy: !!followCtl.flow || busy, onToggle: () => void startFollow(info.pubkey, session!.follows.has(info.pubkey) ? 'unfollow' : 'follow'), onMute: () => void startFollow(info.pubkey, session!.muted.has(info.pubkey) ? 'unmute' : 'mute') } : undefined), info.pubkey === me ? null : renderTrust(trustMap.get(info.pubkey), view()), renderProfileMode(profileMode, (m) => { profileMode = m; void load() }, view()),
       shown.length ? renderSummary(tally(shown), view(), toggleSettings) : null, shown.length ? renderList(shown, view(), `user:${info.pubkey}:${profileMode}`) : h('p', { class: 'empty' }, t(lang, 'profileEmpty')))
   }
 
@@ -1273,66 +1261,6 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     }
     draw()
   }
-  const sameFollows = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((k) => b.has(k))
-  /** What the reader was seen to have in a list: their follows (kept on the device), or their mutes (as read when the account was loaded). */
-  const knownOf = (kind: number): ReadonlySet<string> | null => (kind === MUTE_LIST_KIND ? session?.muted ?? null : loadKnownFollowing())
-  /** Following or unfollowing (and muting or unmuting: the same care, another list): read the newest list NOW, check it looks like the list the reader has been seen to have, and show exactly what will change. */
-  async function startFollow(pubkey: string, action: FollowAction): Promise<void> {
-    if (!signer || signer.state !== 'connected' || busy || !me || pubkey === me) return
-    followFlow = { stage: 'checking', pubkey, action }; draw()
-    fetcher.clear()
-    const kind = listKindOf(action), muting = kind === MUTE_LIST_KIND
-    let base: NostrEvent | null = null
-    try { base = await loadFollowList(fetcher, me, kind) } catch { base = null }
-    if (!followFlow || followFlow.stage !== 'checking') return // cancelled meanwhile
-    const verdict = checkBase(base, knownOf(kind), muting)
-    if (!verdict.ok) { followFlow = { stage: 'refuse', pubkey, action, why: verdict.why, known: verdict.known, found: verdict.found, base }; return draw() }
-    if (!followTemplate(base, pubkey, action, nowSec(), me)) { followFlow = null; say('info', t(lang, muting ? (action === 'mute' ? 'profileMuted' : 'profileNotMuted') : action === 'follow' ? 'profileFollowed' : 'profileNotFollowed')); return draw() } // already so
-    followFlow = { stage: 'confirm', pubkey, action, base, changed: false }; draw()
-  }
-  /** The reader says the list they have now is the right one (they removed many accounts on purpose): it becomes the reference, and the change goes on. */
-  function acceptList(): void {
-    const f = followFlow
-    if (!f || f.stage !== 'refuse' || !f.base) return
-    if (listKindOf(f.action) === MUTE_LIST_KIND) { if (session) session.muted = new Set(followPubkeys(f.base)) } else saveKnownFollowing(new Set(followPubkeys(f.base)))
-    void startFollow(f.pubkey, f.action)
-  }
-  async function confirmFollow(): Promise<void> {
-    const f = followFlow
-    if (!f || f.stage !== 'confirm' || !me || !signer || signer.state !== 'connected') return
-    // the list is read AGAIN right before signing: if it changed meanwhile (another app), the reader sees the new numbers and confirms again
-    fetcher.clear()
-    const kind = listKindOf(f.action), muting = kind === MUTE_LIST_KIND
-    let fresh: NostrEvent | null = null
-    try { fresh = await loadFollowList(fetcher, me, kind) } catch { fresh = null }
-    if (!followFlow || followFlow.stage !== 'confirm') return
-    const verdict = checkBase(fresh, knownOf(kind), muting)
-    if (!verdict.ok) { followFlow = { stage: 'refuse', pubkey: f.pubkey, action: f.action, why: verdict.why, known: verdict.known, found: verdict.found, base: fresh }; return draw() }
-    if ((fresh?.id ?? null) !== (f.base?.id ?? null)) { followFlow = { ...f, base: fresh, changed: true }; return draw() }
-    const template = followTemplate(fresh, f.pubkey, f.action, nowSec(), me)
-    const problem = template ? checkTemplate(template, { followBase: fresh, me }) : 'follow'
-    if (!template || problem) { followFlow = null; say('error', problemText(lang, problem ?? 'follow')); return draw() }
-    followFlow = null
-    if (!muting) safeSet(kv, `followbackup:${me}`, JSON.stringify(addBackup(parseBackups(safeGet(kv, `followbackup:${me}`)), fresh!))) // a copy of the list as it was, kept on this device
-    if (await send(template, { followBase: fresh, me })) {
-      const next = new Set(followPubkeys({ tags: template.tags }))
-      if (muting) session!.muted = next; else { session!.follows = next; saveKnownFollowing(next) }
-      const name = nameOf(view(), f.pubkey)
-      // the relays take a moment to show a new list: look again a couple of times before saying they do not
-      let confirmed = false
-      for (const wait of deps.verifyWaitsMs ?? [1500, 3000]) {
-        await new Promise((r) => setTimeout(r, wait))
-        try { fetcher.clear(); const after = await loadFollowList(fetcher, me, kind); confirmed = !!after && sameFollows(new Set(followPubkeys(after)), next) } catch { confirmed = false }
-        if (confirmed) break
-      }
-      if (result && !failedRelays(result.outcomes).length) result = null
-      say('info', confirmed ? t(lang, `${f.action}Done` as 'followDone', { who: name }) : t(lang, 'followUnconfirmed'), confirmed ? undefined : 7000)
-      draw(); void load() // the feed and the counts follow the new list
-      return
-    }
-    draw()
-  }
-
   // Notes the reader deleted from here, remembered on the device: a relay that ignores the request (some do) must not bring them back into view.
   const deletedKey = () => `deleted:${me}`
   function deletedIds(): Set<string> {
@@ -1571,7 +1499,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     if (confirmingSignOut && ((route.name !== 'me' && !isWide) || !me)) confirmingSignOut = false
     if (shareConfirm && signer?.state !== 'connected') shareConfirm = null
     if (deleteConfirm && signer?.state !== 'connected') deleteConfirm = null
-    if (followFlow && signer?.state !== 'connected') followFlow = null
+    if (followCtl.flow && signer?.state !== 'connected') followCtl.cancel()
     const tab = (name: 'following' | 'mentions' | 'me', href: string) => h('a', { href, class: route.name === name ? 'tab on' : 'tab', 'data-tab': name, ...(route.name === name ? { 'aria-current': 'page' } : {}), onClick: (e: Event) => { if (route.name === name) { e.preventDefault(); toTop(); refresh() } } }, icon(name === 'following' ? 'people' : name === 'mentions' ? 'at' : 'person', 18), t(lang, name), name === 'mentions' && badge > 0 ? h('span', { class: 'badge', role: 'status', 'aria-label': t(lang, 'newItems', { n: badge }) }, badge > 9 ? '9+' : String(badge)) : null)
     const input = h('input', { type: 'text', placeholder: t(lang, 'loginPlaceholder'), autocomplete: 'off', spellcheck: 'false', 'aria-label': t(lang, 'loginTitle') })
     const loginForm = h('form', { class: 'login card', onSubmit: (e: Event) => { e.preventDefault(); login(input.value) } },
@@ -1581,7 +1509,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     const signArea = signer ? renderSignArea({
       emojiPicker: isWide, photos: photosOn && photoServers().length > 0 && signer.state === 'connected', signer: signer.state, extension: !!signer.hasExtension?.(), who: who() || (signer.pubkey ? shortNpub(signer.pubkey) : null), connect, connectOpen, zapFlow: wallet.zapFlow, flash, composer, review, step, result, ...(ai.cfg && composer && review ? { draftTranslate: { host: hostOf(ai.cfg.base), busy: ai.draft?.for === composer && ai.draft.busy, canUndo: ai.draft?.for === composer && ai.draft.original !== undefined, ...(ai.draft?.for === composer && ai.draft.error ? { error: ai.draft.error } : {}) } } : {}), relays, bunkerText, linkOpen, confirmDisconnect: confirmingDisconnect, shareConfirm, deleteConfirm, followPanel: followPanel(),
     }, {
-      openConnect, startLink, pasteBunker: () => void pasteBunker(), useExtension: () => void useExtension(), cancelConnect, bunker: (x) => void bunker(x), dismissFlash: () => { flash = null; draw() }, confirmFollow: () => void confirmFollow(), acceptList, cancelFollow: () => { followFlow = null; draw() }, confirmShare: () => void share(), startQuote: () => { if (shareConfirm) startQuote(shareConfirm) }, cancelShare: () => { shareConfirm = null; draw() }, confirmDelete: () => void deleteNote(), cancelDelete: () => { deleteConfirm = null; draw() }, askDisconnect: () => { confirmingDisconnect = true; draw() }, cancelDisconnect: () => { confirmingDisconnect = false; draw() },
+      openConnect, startLink, pasteBunker: () => void pasteBunker(), useExtension: () => void useExtension(), cancelConnect, bunker: (x) => void bunker(x), dismissFlash: () => { flash = null; draw() }, confirmFollow: () => void confirmFollow(), acceptList, cancelFollow: () => { followCtl.cancel(); draw() }, confirmShare: () => void share(), startQuote: () => { if (shareConfirm) startQuote(shareConfirm) }, cancelShare: () => { shareConfirm = null; draw() }, confirmDelete: () => void deleteNote(), cancelDelete: () => { deleteConfirm = null; draw() }, askDisconnect: () => { confirmingDisconnect = true; draw() }, cancelDisconnect: () => { confirmingDisconnect = false; draw() },
       disconnect: () => { confirmingDisconnect = false; void signer.disconnect(); composer = review = result = null; flash = null; draw() }, copy: (x) => { deps.copy?.(x); say('info', t(lang, 'copied')); draw() },
       edit: (x) => { if (composer) { composer.text = x; writeDraft(draftKey(composer), x) } }, discardDraft: () => { if (composer) { writeDraft(draftKey(composer), null); composer = { ...composer, text: '', restored: false }; draw(); root.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus() } }, review: doReview, publish: () => void publish(), back: () => { review = null; draw() }, cancelComposer: () => { if (composer?.text.trim()) say('info', t(lang, 'draftKept')); composer = null; review = null; draw() },
       translateDraft: (to) => void translateDraft(to), undoTranslate,
@@ -1616,7 +1544,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
       showTabs ? h('nav', { class: 'tabbar' }, tab('following', '#/'), tab('mentions', '#/mentions'), tab('me', '#/me')) : null,
     ]
     // put the reader back where they were (unless this is a new view)
-    if (scrollToTop || flash || composer || review || result || followFlow || shareConfirm || deleteConfirm || connectOpen) barsHidden = false // a new view, or something that talks to you: the bars stay
+    if (scrollToTop || flash || composer || review || result || followCtl.flow || shareConfirm || deleteConfirm || connectOpen) barsHidden = false // a new view, or something that talks to you: the bars stay
     // the box that scrolls stays from one drawing to the next (only what is inside it changes), and a note drawn again just as it was keeps its node
     const fresh = page.filter((x): x is HTMLElement => x !== null), oldMain = root.querySelector(':scope > main.view') ?? undefined, newMain = fresh.find((x) => x.matches('main.view'))
     const cached = [...pageCache.values()].map((p) => p.body)
