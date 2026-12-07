@@ -14,7 +14,7 @@ import { loadPopular } from '../data/popular.js'
 import { articleInfo, loadArticle } from '../data/article.js'
 import { deletionTemplate } from '../core/deletion.js'
 import { loadTrust, type TrustScore } from '../data/trust.js'
-import { fold, loadTagFeed, matchNotes, matchPeople, MIN_QUERY, parseTarget, searchNetwork, searchTag, SEARCH_RELAYS, tagOf, type Found, type SearchKind } from '../data/search.js'
+import { fold, loadTagFeed, matchPeople, tagOf } from '../data/search.js'
 import { loadProfile, type ProfileInfo } from '../data/profile.js'
 import { loadFollowList, nextKnown } from '../data/followlist.js'
 import { loadFollowing, loadMentions, loadMine, loadNames, loadNote, loadThread, type Thread, type ThreadNode } from '../data/feed.js'
@@ -51,6 +51,7 @@ import { createFollow } from './controllers/follow.js'
 import { createAbout } from './controllers/about.js'
 import { createReach } from './controllers/reach.js'
 import { createMentions } from './controllers/mentions.js'
+import { createSearch } from './controllers/search.js'
 import type { RelayReport } from '../net/relaycheck.js'
 import { ago, detectLang, problemText, t, type Key, type Lang } from './i18n.js'
 import { PAGE, POLL_KIND, translationBox, renderRescue, renderArticle, npubEl, renderTrust, renderPeople, renderProfileHead, renderProfileMode, renderRepostGroups, renderFollowers, renderFeedMode, renderHelp, renderPrefs, renderReactionGroups, avatarEl, nameOf, renderJudged, renderList, renderSettings, renderSummary, renderTree, type View } from './render.js'
@@ -230,6 +231,9 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   // what each of the reader's notes got from others (ui/controllers/reach.ts): asked for a few at a time once the page is up; created up here because a draw can come before the code below runs
   const reach = createReach({ fetcher, me: () => me, session: () => session, ctx: () => ctx(), verify: deps.verify, nowMs: deps.nowMs, load: () => void load('all'), nameKeys })
   const wantReach = reach.want, queueReach = reach.queue
+  // Search (ui/controllers/search.ts). Every note Quill draws or lists is kept there (newest wins, up to a few thousand) so it can be found again without asking anyone; created up here because a draw (view()) can come before the code below runs.
+  const search = createSearch({ fetcher, searchFetcher: deps.searchFetcher, location: deps.location, onHash: deps.onHash, setHash: deps.setHash, isSearch: () => parseRoute(deps.location.hash).name === 'search', me: () => me, session: () => session, ctx: () => ctx(), settings: () => settings, lang: () => lang, view: () => view(), names: () => names, followedTags: () => followedTags, toggleTag: (tag) => toggleTag(tag), nameThem: (items) => nameThem(items) })
+  const rememberNotes = search.remember, drawSearch = search.draw, searchPage = search.page
   const listPages = new Map<string, number>() // how far "Show more" went in each list (a new draw keeps it; Refresh starts again)
   // what notes on screen refer to, asked for a few at a time once the page is up (ui/controllers/queues.ts): quoted notes, article titles, other people's zaps
   const quoteQueue = createQuoteQueue({ fetcher, me: () => me, session: () => session, load: () => void load('all'), ctx: () => ctx(), settings: () => settings, nameKeys })
@@ -386,148 +390,6 @@ export function startApp(root: HTMLElement, deps: Deps): void {
     } catch { if (mine !== run) return; out = h('p', { class: 'empty' }, t(lang, 'noNote')) }
     guestBody = h('div', { class: 'stack guest' }, out, h('p', { class: 'meta guest-hint' }, t(lang, 'guestHint')))
     draw()
-  }
-
-  // Search. Every note Quill draws or lists is kept here (newest wins, up to a few thousand) so it can be found again without asking anyone.
-  const knownNotes = new Map<string, Judged>()
-  function rememberNotes(list: Judged[]): void {
-    for (const j of list) { knownNotes.delete(j.event.id); knownNotes.set(j.event.id, j) }
-    while (knownNotes.size > 5000) knownNotes.delete(knownNotes.keys().next().value!)
-  }
-  let searchQuery = ''
-  let searchKind: SearchKind = 'all' // All | People | Notes, under the box
-  let searchWhere: 'loaded' | 'network' = 'loaded' // back to 'loaded' every time the search opens: the network sends what is typed to third parties
-  let netTimer: ReturnType<typeof setTimeout> | undefined
-  let searchOpen = false, searchFiltersPaint: (() => void) | null = null
-  let searchHintEl: HTMLElement | null = null
-  let searchNet: { query: string; kind: SearchKind; state: 'loading' } | { query: string; kind: SearchKind; state: 'failed' } | { query: string; kind: SearchKind; state: 'done'; notes: Judged[]; people: Found[] } | null = null
-  let searchInput: HTMLInputElement | null = null
-  // a single #tag is also asked of the reader's own relays (they all filter by tag), a moment after typing stops
-  let tagSearch: { tag: string; state: 'loading' | 'failed' | 'done'; notes: Judged[] } | null = null
-  let tagTimer: ReturnType<typeof setTimeout> | undefined
-  function askTag(tag: string): void {
-    if (tagSearch?.tag === tag) return
-    tagSearch = { tag, state: 'loading', notes: [] }
-    clearTimeout(tagTimer)
-    tagTimer = setTimeout(() => void (async () => {
-      const who = me
-      try {
-        const notes = await searchTag(fetcher, tag, ctx(), settings)
-        if (me !== who || tagSearch?.tag !== tag) return
-        await nameThem(notes.slice(0, PAGE)).catch(() => {})
-        if (tagSearch?.tag === tag) tagSearch = { tag, state: 'done', notes }
-      } catch { if (tagSearch?.tag === tag) tagSearch = { tag, state: 'failed', notes: [] } }
-      drawSearch()
-    })(), 400)
-  }
-  let searchResults: HTMLElement | null = null
-  let searchTip: HTMLElement | null = null
-  let searchPageEl: HTMLElement | null = null
-  /** The search page is built once and kept: typing only redraws the results under the box, so the box keeps its focus and what was typed. */
-  /** `#/tag/<tag>` (a hashtag tapped in a note) puts `#tag` in the box, once per tap: what the reader types afterwards stays theirs. */
-  let tagFromHash: string | null = null
-  function takeTagFromHash(): void {
-    const m = /^#\/tag\/([^/]+)$/.exec(deps.location.hash), tag = m ? tagOf('#' + ((): string => { try { return decodeURIComponent(m[1]!) } catch { return '' } })()) : null
-    if (tag === tagFromHash) return
-    tagFromHash = tag
-    if (!tag) return
-    searchQuery = '#' + tag; searchWhere = 'loaded'; searchFiltersPaint?.()
-    if (searchInput) searchInput.value = searchQuery
-  }
-  function searchPage(): HTMLElement {
-    takeTagFromHash()
-    if (searchPageEl) { drawSearch(); return searchPageEl }
-    deps.onHash(() => { // opened again from another page: back to what is loaded (the network is chosen on purpose, each time)
-      const r = parseRoute(deps.location.hash).name === 'search'
-      if (r && !searchOpen) { searchWhere = 'loaded'; searchFiltersPaint?.() }
-      searchOpen = r
-    })
-    searchOpen = true
-    searchInput = h('input', { type: 'search', class: 'search-box', placeholder: t(lang, 'searchPlaceholder'), 'aria-label': t(lang, 'search'), autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', enterkeyhint: 'search' }) as HTMLInputElement
-    searchInput.value = searchQuery
-    searchInput.addEventListener('input', () => { searchQuery = searchInput!.value; drawSearch() })
-    searchResults = h('div', { class: 'stack search-results' })
-    searchHintEl = h('p', { class: 'meta search-note' })
-    const form = h('form', { class: 'card search-form', role: 'search', onSubmit: (e: Event) => { e.preventDefault(); const target = parseTarget(searchQuery); if (target) deps.setHash(target.kind === 'user' ? `#/user/${target.pubkey}` : `#/note/${target.id}`); else searchInput?.blur() } },
-      h('label', { class: 'search-row' }, icon('search', 20), searchInput), filters(), searchHintEl, searchTip = h('p', { class: 'meta search-note', hidden: true }, t(lang, 'searchType')))
-    searchPageEl = h('div', { class: 'stack search' }, form, searchResults)
-    drawSearch()
-    setTimeout(() => { if (searchInput?.isConnected && !searchQuery) searchInput.focus() }, 0) // opened to type: the box is ready
-    return searchPageEl
-  }
-  /** "Filters · People · Network": one small button that says what is chosen; it opens two groups, Show (All | People | Notes) and Search in
-   *  (What is loaded | The network). Its parts are lit in place: the box keeps its cursor. */
-  function filters(): HTMLElement {
-    const summary = h('span', {})
-    const toggle = h('button', { type: 'button', class: 'thread-link search-filters-btn', 'aria-expanded': 'false', onClick: () => { panel.hidden = !panel.hidden; toggle.setAttribute('aria-expanded', String(!panel.hidden)) } }, icon('gear', 14), summary)
-    const group = <K extends string>(label: string, keys: readonly K[], get: () => K, set: (k: K) => void, text: (k: K) => string) => {
-      const seg = h('div', { class: 'seg search-kind', role: 'group', 'aria-label': label })
-      for (const k of keys) seg.append(h('button', { type: 'button', 'data-k': k, onClick: () => { set(k); paint(); drawSearch() } }, text(k)))
-      return { el: h('div', { class: 'search-filter-group' }, h('span', { class: 'meta' }, label), seg), seg, get }
-    }
-    const show = group(t(lang, 'searchKind'), ['all', 'people', 'notes'] as const, () => searchKind, (k) => { searchKind = k }, (k) => t(lang, `searchKind_${k}` as Key))
-    const where = group(t(lang, 'searchWhere'), ['loaded', 'network'] as const, () => searchWhere, (k) => { searchWhere = k }, (k) => t(lang, `searchWhere_${k}` as Key))
-    const panel = h('div', { class: 'search-filters', hidden: true }, show.el, where.el)
-    function paint() {
-      for (const g of [show, where]) for (const b of g.seg.querySelectorAll('button')) b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.k === g.get()))
-      const parts = [searchKind === 'all' ? null : t(lang, `searchKind_${searchKind}` as Key), searchWhere === 'network' ? t(lang, 'searchWhere_network') : null].filter(Boolean)
-      summary.textContent = [t(lang, 'searchFilters'), ...parts].join(' · ')
-      toggle.classList.toggle('on', parts.length > 0)
-    }
-    paint(); searchFiltersPaint = () => { paint(); drawSearch() }
-    return h('div', { class: 'search-filters-box' }, toggle, panel)
-  }
-  function drawSearch(): void {
-    if (!searchResults || !session) return
-    const q = searchQuery.trim(), v = view(), parts: (HTMLElement | null)[] = []
-    if (searchHintEl) searchHintEl.textContent = searchWhere === 'network' ? t(lang, 'searchNetHint', { relays: SEARCH_RELAYS.map((r) => r.replace(/^wss:\/\//, '')).join(' · ') }) : t(lang, 'searchHint')
-    const target = parseTarget(q)
-    const wantPeople = searchKind !== 'notes', wantNotes = searchKind !== 'people'
-    if (target) parts.push(h('p', {}, h('a', { class: 'button primary', href: target.kind === 'user' ? `#/user/${target.pubkey}` : `#/note/${target.id}` }, t(lang, target.kind === 'user' ? 'searchOpenAccount' : 'searchOpenNote'))))
-    else if (q.length < MIN_QUERY) { /* the tip under the box says what to type */ }
-    else if (searchWhere === 'network') {
-      // the search relays, asked a moment after typing stops (not on every letter); only what is chosen in Show
-      const net = searchNet?.query === q && searchNet.kind === searchKind ? searchNet : null
-      if (!net) { clearTimeout(netTimer); netTimer = setTimeout(() => void runNetSearch(q), 600); parts.push(h('p', { class: 'status loading', role: 'status' }, h('span', {}, t(lang, 'searchNetLoading')))) }
-      else if (net.state === 'loading') parts.push(h('p', { class: 'status loading', role: 'status' }, h('span', {}, t(lang, 'searchNetLoading'))))
-      else if (net.state === 'failed') parts.push(h('p', { class: 'error' }, t(lang, 'searchNetFailed')), h('p', {}, h('button', { type: 'button', onClick: () => void runNetSearch(q) }, t(lang, 'searchRetry'))))
-      else {
-        const people = wantPeople ? net.people : [], notes = wantNotes ? net.notes : []
-        if (people.length) parts.push(peopleCard(t(lang, 'searchPeople'), people, v))
-        if (notes.length) parts.push(h('h2', { class: 'section' }, `${t(lang, 'searchNotes')} · ${notes.length}`), renderList(notes, { ...v, seen: undefined })) // not "loaded"
-        if (!people.length && !notes.length) parts.push(h('p', { class: 'empty' }, t(lang, 'searchNetNone')))
-      }
-    } else {
-      const tag = wantNotes ? tagOf(q) : null
-      if (tag) askTag(tag); else { clearTimeout(tagTimer); tagSearch = null }
-      const people = wantPeople ? matchPeople(names, q, ctx()) : [], local = wantNotes ? matchNotes(knownNotes.values(), q) : []
-      const fromTag = tagSearch?.tag === tag && tagSearch.state === 'done' ? tagSearch.notes.filter((j) => !local.some((l) => l.event.id === j.event.id)) : []
-      const notes = [...local, ...fromTag].sort((a, b) => b.event.created_at - a.event.created_at)
-      if (tag) parts.push(h('div', { class: 'tag-follow' }, h('button', { type: 'button', class: followedTags.includes(tag) ? 'on' : 'primary', 'aria-pressed': String(followedTags.includes(tag)), onClick: () => toggleTag(tag) }, t(lang, followedTags.includes(tag) ? 'tagUnfollow' : 'tagFollow', { tag })), h('p', { class: 'meta' }, t(lang, 'tagFollowHelp'))))
-      if (tag && tagSearch?.tag === tag && tagSearch.state !== 'done') parts.push(h('p', { class: tagSearch.state === 'loading' ? 'status loading' : 'meta', role: 'status' }, h('span', {}, t(lang, tagSearch.state === 'loading' ? 'searchTagLoading' : 'searchTagFailed', { tag: '#' + tag }))))
-      if (people.length) parts.push(peopleCard(t(lang, 'searchPeople'), people, v))
-      if (notes.length) parts.push(h('h2', { class: 'section' }, `${t(lang, 'searchNotes')} · ${notes.length}`), renderList(notes, { ...v, seen: undefined }))
-      if (!people.length && !notes.length) parts.push(h('p', { class: 'empty' }, t(lang, deps.searchFetcher ? 'searchNoneTryNetwork' : 'searchNone')))
-    }
-    if (searchTip) searchTip.hidden = !!target || q.length >= MIN_QUERY
-    searchResults.replaceChildren(...parts.filter((x): x is HTMLElement => x !== null))
-  }
-  function peopleCard(title: string, people: Found[], v: View): HTMLElement {
-    return h('section', { class: 'card search-people' }, h('h2', {}, `${title} · ${people.length}`),
-      h('ul', {}, ...people.map((p) => h('li', {}, h('a', { href: `#/user/${p.pubkey}` }, avatarEl(p.pubkey, v), h('strong', {}, p.name)), p.relation === 'none' ? null : h('span', { class: 'meta' }, t(lang, p.relation === 'follow' ? 'relFollow' : 'relNetwork'))))))
-  }
-  async function runNetSearch(q: string): Promise<void> {
-    if (!deps.searchFetcher || !session || searchWhere !== 'network' || searchQuery.trim() !== q) return
-    const who = me, kind = searchKind
-    searchNet = { query: q, state: 'loading', kind }; drawSearch()
-    try {
-      const found = await searchNetwork(deps.searchFetcher, q, ctx(), settings, kind)
-      if (me !== who) return
-      await nameThem(found.notes.slice(0, PAGE)).catch(() => {})
-      if (me !== who || searchNet?.query !== q || searchNet.kind !== kind) return
-      searchNet = { query: q, state: 'done', notes: found.notes, people: found.people, kind }
-    } catch { if (searchNet?.query === q && searchNet.kind === kind) searchNet = { query: q, state: 'failed', kind } }
-    drawSearch()
   }
 
   /** The content of one view (a feed, a thread, an account, a list…). `alive` says whether the answer is still wanted: when it is not, null comes back. */
@@ -1336,7 +1198,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
       if (a) box.scrollTop += a.getBoundingClientRect().top - box.getBoundingClientRect().top - at.off
     }
     const mainAnchor = anchorIn(root.querySelector('main.view'))
-    const searching = !!searchInput && root.ownerDocument.activeElement === searchInput // read before building: moving the search page into the new view takes the cursor away
+    const searching = !!search.input && root.ownerDocument.activeElement === search.input // read before building: moving the search page into the new view takes the cursor away
     const editingAbout = !!aboutCtl.box && root.ownerDocument.activeElement === aboutCtl.box
     // a box rebuilt by the draw (the composer) gets the cursor back where it was: typing goes on while the page fills in around it
     const typing = root.ownerDocument.activeElement as (HTMLTextAreaElement & { dataset: DOMStringMap }) | null
@@ -1401,7 +1263,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     const cached = [...pageCache.values()].map((p) => p.body)
     if (oldMain && newMain && !cached.some((b) => oldMain.contains(b))) reuseNotes(oldMain, newMain)
     place(root, fresh.map((x) => (x === newMain ? adopt(oldMain, x) : x))); markDrawn(root)
-    if (searching && searchInput!.isConnected) searchInput!.focus({ preventScroll: true })
+    if (searching && search.input!.isConnected) search.input!.focus({ preventScroll: true })
     if (editingAbout && aboutCtl.box?.isConnected) aboutCtl.box.focus({ preventScroll: true })
     // a question that just appeared (delete? share? zap?) gets the focus, so a keyboard or a screen reader lands on it; not while typing elsewhere
     const ask = root.querySelector<HTMLElement>('[role="alertdialog"]'), askKey = ask?.getAttribute('aria-label') ?? null
