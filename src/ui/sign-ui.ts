@@ -6,7 +6,7 @@ import type { Event as NostrEvent } from 'nostr-tools'
 import { cleanText } from '../core/text.js'
 import { EMOJI_GROUPS } from '../core/emojis.js'
 import { quoteReserve } from '../core/compose.js'
-import { failedRelays } from '../net/publisher.js'
+import { failedRelays, STILL_SENDING } from '../net/publisher.js'
 import type { Published, Step } from '../sign/pipeline.js'
 import { MAX_NOTE_CHARS, type Template } from '../sign/policy.js'
 import { MAX_ZAP_COMMENT, MAX_ZAP_SATS, ZAP_AMOUNTS } from '../core/zapsend.js'
@@ -297,12 +297,13 @@ function draftTranslateArea(d: NonNullable<SignUiState['draftTranslate']>, hd: S
 
 function renderResult(r: Published, relays: string[], hd: SignUiHandlers, v: View): HTMLElement {
   const failed = failedRelays(r.outcomes)
-  const ok = Object.keys(r.outcomes).length - failed.length
+  const ok = Object.values(r.outcomes).filter((o) => o === 'ok').length
   return h('div', { class: 'result', role: 'status' },
     h('div', { class: 'result-head' }, h('p', { class: failed.length === Object.keys(r.outcomes).length ? 'error' : 'status' }, ok ? t(v.lang, 'published', { ok, total: Object.keys(r.outcomes).length }) : t(v.lang, 'publishedNone')),
       h('button', { type: 'button', class: 'icon close', 'aria-label': t(v.lang, 'dismiss'), title: t(v.lang, 'dismiss'), onClick: hd.dismissResult }, '×')),
     // all went well: one line, the relays folded away (and it goes on its own); something failed: the list is open, with what each relay said
-    (() => { const list = h('ul', {}, ...relays.map((url) => h('li', {}, `${r.outcomes[url] === 'ok' ? '✓' : '✗'} ${url.replace(/^wss:\/\//, '')}`, r.outcomes[url] === 'ok' ? null : ` — ${r.outcomes[url] ?? ''}`)))
+    // a relay still sending (enough others took it already) is neither a tick nor a cross: it says so, and the card changes when it answers
+    (() => { const list = h('ul', {}, ...relays.map((url) => { const o = r.outcomes[url]; return h('li', {}, `${o === 'ok' ? '✓' : o === STILL_SENDING ? '…' : '✗'} ${url.replace(/^wss:\/\//, '')}`, o === 'ok' ? null : o === STILL_SENDING ? ` — ${t(v.lang, 'relayStillSending')}` : ` — ${o ?? ''}`) }))
       return failed.length ? list : h('details', { class: 'result-relays' }, h('summary', {}, t(v.lang, 'showRelays')), list) })(),
     r.extra && Object.keys(r.extra).length ? (() => { const all = Object.keys(r.extra!), took = all.filter((u) => r.extra![u] === 'ok').length
       return h('p', { class: 'meta extra-relays' }, t(v.lang, 'publishedExtra', { n: all.length, ok: took }), ' ', h('span', {}, all.map((u) => `${r.extra![u] === 'ok' ? '✓' : '✗'} ${u.replace(/^wss:\/\//, '')}`).join(' · '))) })() : null,

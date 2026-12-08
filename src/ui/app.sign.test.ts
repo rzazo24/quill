@@ -4,7 +4,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey, type Event } from 'nost
 import { afterEach, describe, expect, it } from 'vitest'
 import { ev, pk } from '../core/testutil.js'
 import { answers, type Fetcher } from '../net/fetcher.js'
-import type { Publisher } from '../net/publisher.js'
+import { STILL_SENDING, type Publisher, type PublishOptions } from '../net/publisher.js'
 import type { SignerApi } from '../sign/pipeline.js'
 import { parseRoute, startApp } from './app.js'
 
@@ -268,6 +268,21 @@ describe('sending where people read (inbox)', () => {
     await react(a); expect(a.pub.sent).toHaveLength(1)
     const sg2 = fakeSigner(); const b = boot({ signer: sg2, stored: { me, inbox: '0' }, events: [...world, friendList([['r', 'wss://friend-read.example', 'read']])] }); await tick(100); await connectClave(b, sg2)
     await react(b); expect(b.pub.sent).toHaveLength(1)
+  })
+})
+
+describe('a slow relay does not hold the reader up', () => {
+  it('publishing asks to be done once 3 relays took it; a relay still sending is not a failure, and its late answer is taken in', async () => {
+    const opts: (PublishOptions | undefined)[] = []
+    let late: ((u: string, o: string) => void) | undefined
+    const p: Publisher = { publish: async (_e, only, o) => { opts.push(o); if (only) return {} as Record<string, string>; late = o?.onLate; return { 'wss://r1.example': 'ok', 'wss://r2.example': STILL_SENDING } } }
+    const sg = fakeSigner(); const a = boot({ signer: sg, pub: { p, sent: [] } }); await tick(100); await connectClave(a, sg)
+    ;(a.root.querySelector('button[aria-label="React ❤️"]') as HTMLElement).click(); await tick(300)
+    expect(opts[0]?.enough).toBe(3)
+    expect(a.text()).not.toContain('Retry the failed relays') // still sending is not failed
+    expect([...(a.root.querySelector('.actions') as HTMLElement).querySelectorAll('button.react.on')].map((b) => b.textContent)).toEqual(['❤️']) // done for the reader
+    late?.('wss://r2.example', 'ok'); await tick(50) // the slow relay answers later: nothing breaks
+    expect(a.text()).not.toContain('Retry the failed relays')
   })
 })
 

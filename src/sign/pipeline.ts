@@ -1,7 +1,7 @@
 // From a template to a published event: is the signer awake -> ask for the signature -> publish to the relays. No DOM. The UI decides when to call it
 // (after the user pressed Publish, or React); this decides nothing about what to sign: the policy is applied inside `Signer.sign`.
 import type { Event } from 'nostr-tools'
-import type { Publisher, Outcome } from '../net/publisher.js'
+import type { Publisher, Outcome, PublishOptions } from '../net/publisher.js'
 import { safeGet, safeSet, type KV } from '../ui/store.js'
 import { allowanceOf, canSign, recentSignatures, type Template } from './policy.js'
 import type { Signer } from './signer.js'
@@ -19,7 +19,8 @@ export class PipelineError extends Error {
 }
 
 /** `followBase`: the reader's follow list a follow-list change was built from (the policy checks the change against it). */
-export interface PipelineDeps { signer: SignerApi; publisher: Publisher; kv?: KV; now?: () => number; signTimeoutMs?: number; signal?: AbortSignal; followBase?: Event | null; profileBase?: Event; deleteTarget?: Event }
+/** `publish`: how long to wait for the relays (see `PublishOptions`). */
+export interface PipelineDeps { signer: SignerApi; publisher: Publisher; kv?: KV; now?: () => number; signTimeoutMs?: number; signal?: AbortSignal; followBase?: Event | null; profileBase?: Event; deleteTarget?: Event; publish?: PublishOptions }
 /** `outcomes`: the reader's own relays; `extra`: the relays where the people a reply or mention names read (sent as a courtesy, never retried). */
 export interface Published { event: Event; outcomes: Record<string, Outcome>; extra?: Record<string, Outcome> }
 
@@ -40,7 +41,7 @@ export async function signAndPublish(d: PipelineDeps, t: Template, onStep: (s: S
   }
   safeSet(d.kv, allow.key, JSON.stringify([...recentSignatures(stampsOf(d.kv, allow.key), nowSec()), nowSec()])) // counted when a signature was made, published or not
   onStep('sending')
-  return { event, outcomes: await d.publisher.publish(event) }
+  return { event, outcomes: await d.publisher.publish(event, undefined, d.publish) }
 }
 
 /** Signs without publishing (a zap request goes to the recipient's Lightning server, not to relays). Same checks and count as `signAndPublish`. */

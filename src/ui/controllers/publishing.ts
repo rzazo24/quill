@@ -35,6 +35,9 @@ export interface PublishingDeps {
   draw: () => void
 }
 
+/** Publishing is done, for the reader, once this many of their relays took it; the slower ones finish in the background. */
+export const ENOUGH_RELAYS = 3
+
 export function createPublishing(d: PublishingDeps): { send: (template: Template, opts?: { followBase?: NostrEvent | null; me?: string; profileBase?: NostrEvent; deleteTarget?: NostrEvent }) => Promise<boolean>; retry: () => Promise<void>; tickDelivery: () => Promise<void> } {
   const s = d.state
   async function send(template: Template, opts: { followBase?: NostrEvent | null; me?: string; profileBase?: NostrEvent; deleteTarget?: NostrEvent } = {}): Promise<boolean> {
@@ -46,17 +49,31 @@ export function createPublishing(d: PublishingDeps): { send: (template: Template
     s.busy = true; d.clearFlash(); s.result = null; const mine = s.signing = new AbortController(); d.draw()
     s.current = (async () => {
       try {
-        s.result = await signAndPublish({ signer, publisher, kv: d.kv, now: d.nowMs, signal: mine.signal, followBase: opts.followBase, ...(opts.profileBase ? { profileBase: opts.profileBase } : {}), ...(opts.deleteTarget ? { deleteTarget: opts.deleteTarget } : {}) }, d.clientTag() ? withClientTag(template) : template, (st) => { s.step = st; d.draw() })
-        // replies, mentions and reactions also go where the people they name read (their relay list's "read" relays), so they reach them even if they read nowhere else
-        const me = d.me()
-        if (s.result && d.sendInbox() && me && [1, COMMENT_KIND, 7].includes(s.result.event.kind)) {
-          const extra = await inboxRelaysFor(d.fetcher, s.result.event, me, d.relays()).catch(() => [] as string[])
-          if (extra.length) { const more: Record<string, Outcome> = await publisher.publish(s.result.event, extra).catch(() => ({})); s.result = { ...s.result, extra: Object.fromEntries(extra.map((u) => [u, more[u] ?? 'no answer from the relay'])) } } // kept apart: not the reader's relays, so not counted, not retried
+        // the relays still sending when enough took it answer later: their outcome replaces "still sending" on the card, if it is still this one's
+        let id: string | null = null
+        const early: Record<string, Outcome> = {}
+        const onLate = (url: string, outcome: Outcome) => {
+          const r = s.result
+          if (id === null) { early[url] = outcome; return }
+          if (!r || r.event.id !== id) return
+          s.result = { ...r, outcomes: { ...r.outcomes, [url]: outcome } }; d.draw()
         }
+        const published = await signAndPublish({ signer, publisher, kv: d.kv, now: d.nowMs, signal: mine.signal, followBase: opts.followBase, ...(opts.profileBase ? { profileBase: opts.profileBase } : {}), ...(opts.deleteTarget ? { deleteTarget: opts.deleteTarget } : {}), publish: { enough: ENOUGH_RELAYS, onLate } }, d.clientTag() ? withClientTag(template) : template, (st) => { s.step = st; d.draw() })
+        s.result = { ...published, outcomes: { ...published.outcomes, ...early } }; id = published.event.id
+        // replies, mentions and reactions also go where the people they name read (their relay list's "read" relays), so they reach them even if they read nowhere else.
+        // In the background: those are other people's relays, often slow, and never the reason to keep the reader waiting.
+        const me = d.me(), sent = s.result
+        if (d.sendInbox() && me && [1, COMMENT_KIND, 7].includes(sent.event.kind)) void (async () => {
+          const extra = await inboxRelaysFor(d.fetcher, sent.event, me, d.relays()).catch(() => [] as string[])
+          if (!extra.length) return
+          const more: Record<string, Outcome> = await publisher.publish(sent.event, extra).catch(() => ({}))
+          const r = s.result
+          if (r && r.event.id === sent.event.id) { s.result = { ...r, extra: Object.fromEntries(extra.map((u) => [u, more[u] ?? 'no answer from the relay'])) }; d.draw() } // kept apart: not the reader's relays, so not counted, not retried
+        })()
         s.step = null; d.fetcher.clear()
         if (s.result && d.delivery) { d.delivery.track(s.result.event, s.result.outcomes); setTimeout(() => void tickDelivery(), DELAYS[0]! + 1000) }
         const shown = s.result
-        if (shown && !failedRelays(shown.outcomes).length) setTimeout(() => { if (s.result === shown) { s.result = null; d.draw() } }, 5000) // all went well: the card goes by itself
+        if (shown && !failedRelays(shown.outcomes).length) setTimeout(() => { if (s.result?.event.id === shown.event.id && !failedRelays(s.result.outcomes).length) { s.result = null; d.draw() } }, 5000) // all went well (so far): the card goes by itself
         return true
       } catch (e) { s.step = null; if (!(mine.signal.aborted && s.signing !== mine)) d.onError(e); return false } finally { if (s.signing === mine) { s.busy = false; s.signing = null } d.draw() }
     })()

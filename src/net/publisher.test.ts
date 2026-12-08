@@ -1,6 +1,6 @@
 import type { Event } from 'nostr-tools'
 import { describe, expect, it } from 'vitest'
-import { failedRelays, poolPublisher } from './publisher.js'
+import { failedRelays, poolPublisher, sendingRelays, STILL_SENDING } from './publisher.js'
 
 const event = { id: 'a'.repeat(64) } as Event
 const A = 'wss://a.example', B = 'wss://b.example'
@@ -32,5 +32,32 @@ describe('publishing to the relays', () => {
   })
   it('publishing only to some relays (the retry button) touches only those', async () => {
     const f = fakePool({}); expect(await poolPublisher([A, B], 100, f.pool).publish(event, [B])).toEqual({ [B]: 'ok' }); expect(f.calls).toEqual([B])
+  })
+})
+
+describe('not waiting for the slow relays', () => {
+  const C = 'wss://c.example', D = 'wss://d.example'
+  /** A pool whose relays answer after the given delays (ms), 'ok' unless the delay is negative (then they refuse). */
+  const timedPool = (delays: Record<string, number>) => ({
+    publish: (urls: string[]) => { const d = delays[urls[0]!] ?? 0; return [new Promise<string>((res, rej) => setTimeout(() => (d < 0 ? rej(new Error('blocked: no')) : res('')), Math.abs(d)))] },
+    close: () => {},
+  }) as never
+  it('answers once enough relays took it; the slow one is "still sending" and reported later', async () => {
+    const late: [string, string][] = []
+    const t0 = Date.now()
+    const r = await poolPublisher([A, B, C, D], 5000, timedPool({ [A]: 5, [B]: 10, [C]: 15, [D]: 300 })).publish(event, undefined, { enough: 3, onLate: (u, o) => late.push([u, o]) })
+    expect(Date.now() - t0).toBeLessThan(200)
+    expect(r).toEqual({ [A]: 'ok', [B]: 'ok', [C]: 'ok', [D]: STILL_SENDING })
+    expect(failedRelays(r)).toEqual([]); expect(sendingRelays(r)).toEqual([D])
+    await new Promise((res) => setTimeout(res, 400))
+    expect(late).toEqual([[D, 'ok']])
+  })
+  it('a refusal does not count towards enough', async () => {
+    const r = await poolPublisher([A, B, C, D], 5000, timedPool({ [A]: -5, [B]: 10, [C]: 15, [D]: 30 })).publish(event, undefined, { enough: 3 })
+    expect(r).toEqual({ [A]: 'blocked: no', [B]: 'ok', [C]: 'ok', [D]: 'ok' })
+  })
+  it('if fewer than enough can take it, it waits for all, as before', async () => {
+    const r = await poolPublisher([A, B], 5000, timedPool({ [A]: -5, [B]: 20 })).publish(event, undefined, { enough: 3 })
+    expect(r).toEqual({ [A]: 'blocked: no', [B]: 'ok' })
   })
 })
