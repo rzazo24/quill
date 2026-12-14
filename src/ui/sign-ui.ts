@@ -40,6 +40,8 @@ export interface SignUiState {
   /** A NIP-07 extension is in this browser: offer it first */
   extension?: boolean
   who: string | null
+  /** The signer's public key: the review shows its avatar next to "you are about to publish as". */
+  whoKey?: string
   connect: { uri: string; claveLink: string } | null
   connectOpen: boolean
   flash: Flash | null
@@ -273,15 +275,17 @@ function renderZap(z: NonNullable<SignUiState['zapFlow']>, hd: SignUiHandlers, v
 function renderReview(s: SignUiState, hd: SignUiHandlers, v: View): HTMLElement {
   const r = s.review!
   const kind = r.template.kind === 7 ? 'reaction' : 'note'
-  return h('div', { class: 'review' },
-    h('h2', {}, t(v.lang, 'previewTitle', { who: s.who ?? '' })),
+  // what the event is, as small labels under the text: where it goes, what it is, its tags, and whether it names Quill
+  const chips = [t(v.lang, 'previewRelays', { n: s.relays.length }), t(v.lang, kind === 'reaction' ? 'previewReaction' : 'previewNote'), r.template.tags.length === 1 ? t(v.lang, 'previewTag') : t(v.lang, 'previewTags', { n: r.template.tags.length }), ...(r.template.tags.some((x) => x[0] === 'client') ? [t(v.lang, 'previewClientShort')] : [])]
+  return h('div', { class: 'review publish-review' },
+    h('div', { class: 'review-head' }, s.whoKey ? avatarEl(s.whoKey, v) : null, h('h2', {}, t(v.lang, 'previewTitle', { who: s.who ?? '' }))),
     h('pre', { class: 'preview' }, r.template.content),
     r.target ? h('p', { class: 'meta' }, t(v.lang, r.quote ? 'previewQuoteOf' : 'previewReplyTo', { who: nameOf(v, r.target.pubkey) })) : null,
     r.mentions ? h('p', { class: 'meta' }, t(v.lang, 'previewMentions', { n: r.mentions })) : null,
-    h('p', { class: 'meta', title: `kind ${r.template.kind}` }, [t(v.lang, 'previewRelays', { n: s.relays.length }), t(v.lang, kind === 'reaction' ? 'previewReaction' : 'previewNote'), r.template.tags.length === 1 ? t(v.lang, 'previewTag') : t(v.lang, 'previewTags', { n: r.template.tags.length }), ...(r.template.tags.some((x) => x[0] === 'client') ? [t(v.lang, 'previewClientShort')] : [])].join(' · ')),
-    h('p', { class: 'meta' }, t(v.lang, 'previewPublic')),
+    h('ul', { class: 'review-chips', title: `kind ${r.template.kind}`, 'aria-label': chips.join(' · ') }, ...chips.map((c) => h('li', {}, c))),
+    h('p', { class: 'meta review-public' }, t(v.lang, 'previewPublic')),
     s.draftTranslate && r.template.kind !== 7 ? draftTranslateArea(s.draftTranslate, hd, v) : null,
-    h('p', { class: 'buttons' }, h('button', { type: 'button', onClick: hd.publish, ...(s.draftTranslate?.busy ? { disabled: true } : {}) }, t(v.lang, 'publish')), ' ', h('button', { type: 'button', class: 'link', onClick: hd.back }, t(v.lang, 'backEdit'))),
+    h('p', { class: 'buttons' }, h('button', { type: 'button', class: 'primary', onClick: hd.publish, ...(s.draftTranslate?.busy ? { disabled: true } : {}) }, t(v.lang, 'publish')), ' ', h('button', { type: 'button', class: 'link', onClick: hd.back }, t(v.lang, 'backEdit'))),
   )
 }
 

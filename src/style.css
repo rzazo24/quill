@@ -577,3 +577,14 @@ ul.zap-history li > .meta { flex: none; font-size: .8rem }
 /* following a #tag: the button on its search page, and the line of followed tags on top of the Tags feed */
 .tag-follow { display: grid; gap: 4px } .tag-follow button { justify-self: start } .tag-follow .meta { margin: 0 }
 .tags-line { margin: 0; overflow-wrap: anywhere }
+
+/* the review before publishing: a coloured edge, the text shown like a note, what the event is as small labels, Publish as the main button */
+.sheet > .publish-review { border-top: 3px solid var(--accent) }
+.review-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px } .review-head h2 { margin: 0; font-size: 1.05rem; line-height: 1.3 }
+.publish-review .preview { background: rgba(var(--accent-rgb), .07); border-color: rgba(var(--accent-rgb), .30); border-left: 3px solid var(--accent); font-size: 1.02rem }
+.review-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 6px; padding: 0 }
+.review-chips li { font-size: .78rem; line-height: 1.6; padding: 1px 9px; border-radius: 999px; background: var(--btn); border: 1px solid var(--border); color: var(--muted) }
+.review-chips li:first-child { color: var(--accent); border-color: rgba(var(--accent-rgb), .45); background: rgba(var(--accent-rgb), .10); font-weight: 600 }
+.review-public { margin: 0 0 4px }
+.publish-review .draft-translate { padding: 8px 10px; background: var(--bg); border: 1px dashed var(--border); border-radius: 10px }
+.publish-review .buttons { margin-top: 12px }

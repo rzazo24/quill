@@ -297,7 +297,7 @@ describe('writing a reply', () => {
   it('shows exactly what will be signed before anything is asked of Clave', async () => {
     const sg = fakeSigner(); const a = await toReview(sg, 'Thanks <script>x</script> #nostr')
     expect(a.text()).toContain('You are about to publish as'); expect(a.root.querySelector('pre.preview')!.textContent).toBe('Thanks <script>x</script> #nostr')
-    expect(a.root.querySelector('.sign script')).toBeNull(); expect(a.text()).toMatch(/In reply to/); expect(a.text()).toMatch(/2 relays · note · \d+ tags/)
+    expect(a.root.querySelector('.sign script')).toBeNull(); expect(a.text()).toMatch(/In reply to/); expect(a.root.querySelector('.review-chips')!.getAttribute('aria-label')).toMatch(/2 relays · note · \d+ tags/)
     expect(sg.log.filter((l) => l.startsWith('sign'))).toEqual([]) // nothing signed yet
     expect(a.pub.sent).toEqual([])
   })
