@@ -75,7 +75,8 @@ function plainLink(href: string, text: string, v: View, auto: boolean, media?: M
   if (isImageUrl(href) && auto) {
     const box = h('span', { class: 'pic' })
     const img = h('img', { src: href, alt: t(v.lang, 'imageAlt', { host: shortHost(href) }), loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' })
-    img.addEventListener('error', () => box.replaceChildren(failedPhoto(href, v, box, media, false)))
+    const failed = () => box.replaceChildren(failedPhoto(href, v, box, media, false))
+    img.addEventListener('error', failed); watchStall(img as HTMLImageElement, failed)
     box.append(img)
     return box
   }
@@ -95,6 +96,23 @@ const loads = (src: string, ms = PHOTO_TRY_MS): Promise<boolean> => new Promise(
   img.onload = () => done(true); img.onerror = () => done(false)
   img.src = src
 })
+
+/** How long a picture on screen may take before it counts as not loaded. Some networks never answer (Spanish ISPs drop whole Cloudflare ranges
+ *  during football matches): the browser then waits for minutes and fires no error, and the reader saw only an empty frame. */
+export const PHOTO_STALL_MS = 20000
+/** Calls `fail` if `img` is on screen and has neither loaded nor failed `ms` later. The clock starts when it scrolls into view, since a lazy
+ *  picture further down is not asked for before that. Without IntersectionObserver nothing is watched. */
+function watchStall(img: HTMLImageElement, fail: () => void, ms = PHOTO_STALL_MS): void {
+  if (typeof IntersectionObserver !== 'function') return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const settled = () => { clearTimeout(timer); io.disconnect() }
+  const io = new IntersectionObserver((seen) => {
+    if (timer !== undefined || !seen.some((x) => x.isIntersecting)) return
+    timer = setTimeout(() => { io.disconnect(); if (img.isConnected && !(img.complete && img.naturalWidth > 0)) { img.src = ''; fail() } }, ms)
+  })
+  img.addEventListener('load', settled); img.addEventListener('error', settled)
+  io.observe(img)
+}
 
 /** A picture that did not load: its address and "could not load", and, if its address carries a hash, a button to look for it on the author's other
  *  servers (BUD-03) and the note's own fallbacks (NIP-92). Never by itself: each server tried sees the reader's IP address. */
@@ -176,7 +194,8 @@ function imageEl(href: string, v: View, auto: boolean, media?: Media): HTMLEleme
   const show = () => {
     shownImages.add(href)
     const img = h('img', { src: href, alt: t(v.lang, 'imageAlt', { host }), loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }) as HTMLImageElement
-    img.addEventListener('error', () => box.replaceChildren(failedPhoto(href, v, box, media, true)))
+    const failed = () => box.replaceChildren(failedPhoto(href, v, box, media, true))
+    img.addEventListener('error', failed); watchStall(img, failed)
     box.replaceChildren(h('a', { class: 'pic-open', href, rel: 'noopener noreferrer nofollow', target: '_blank', onclick: (e: Event) => e.stopPropagation() }, img), h('span', { class: 'pic-host meta' }, host))
   }
   if (auto || shownImages.has(href)) show()

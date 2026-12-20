@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ev, pk } from '../core/testutil.js'
 import type { Judged } from '../core/verdict.js'
 import type { ThreadNode } from '../data/feed.js'
-import { renderContent, renderJudged, renderRescue, renderList, renderSummary, renderTree } from './render.js'
+import { PHOTO_STALL_MS, renderContent, renderJudged, renderRescue, renderList, renderSummary, renderTree } from './render.js'
 
 const v = { lang: 'en' as const, names: new Map([[pk('a'), 'Ana']]), nowMs: 1_700_001_000_000 }
 const shown = (e = ev(pk('a'), 'hello')): Judged => ({ event: e, verdict: { hidden: false, rule: 'default', params: {} } })
@@ -273,6 +273,24 @@ describe('blossom: addresses in a note (BUD-10)', () => {
     expect(el.querySelector('img')!.getAttribute('src')).toBe(`https://c.example/${A}.jpg`)
     expect(el.textContent).toContain(`https://c.example/${A}.jpg`)
     imgs.restore()
+  })
+  it('a picture on screen that neither loads nor fails within PHOTO_STALL_MS says it did not load; one not yet on screen is left alone', () => {
+    vi.useFakeTimers()
+    const watched: { cb: (x: { isIntersecting: boolean }[]) => void; els: Element[] }[] = []
+    const real = (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver
+    ;(globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = class { els: Element[] = []; constructor(cb: (x: { isIntersecting: boolean }[]) => void) { watched.push({ cb, els: this.els }) } observe(e: Element) { this.els.push(e) } disconnect() { this.els.length = 0 } }
+    try {
+      const view = { ...v, autoImages: () => true }
+      const el = document.createElement('div'); document.body.append(el)
+      el.append(renderContent(`https://slow.example/${A}.jpg`, view, undefined, [pk('a')], { author: pk('a'), tags: [] }))
+      expect(el.querySelector('img')).not.toBeNull()
+      vi.advanceTimersByTime(PHOTO_STALL_MS * 2); expect(el.querySelector('img')).not.toBeNull() // never scrolled into view: no clock yet
+      watched[0]!.cb([{ isIntersecting: true }])
+      vi.advanceTimersByTime(PHOTO_STALL_MS - 1); expect(el.querySelector('img')).not.toBeNull()
+      vi.advanceTimersByTime(1)
+      expect(el.querySelector('img')).toBeNull(); expect(el.textContent).toContain('did not load'); expect(el.textContent).toContain(`https://slow.example/${A}.jpg`)
+      el.remove()
+    } finally { (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = real; vi.useRealTimers() }
   })
   it('a file that is not a picture stays as text; in a quoted note a picture is only named', () => {
     const view = { ...v, photoServersOf: async () => [] }
