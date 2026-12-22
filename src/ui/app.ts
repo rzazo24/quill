@@ -59,10 +59,13 @@ import { reactionBar, renderSignArea, type Composer, type Flash, type Review } f
 import { installHint, type Env } from './install.js'
 import { sprayersFrom } from '../core/spray.js'
 import { MAX_TAGS, parseTags, parseFeedMode, parseLang, parseReposts, parseSettings, parseWords, safeGet, safeSet, type FeedMode, type KV } from './store.js'
+import { keeping, type KeepStore } from '../net/keep.js'
 import { addRelay, parseRelays, removeRelay } from '../net/relays.js'
 import { listState, loadPublishedRelays, relayListTemplate } from '../data/relaylist.js'
 
 export interface Deps {
+  /** Profiles and follow lists kept on this device between visits; without it they are asked for each time. */
+  keep?: KeepStore
   fetcher: Fetcher; /** Relays that can search text (NIP-50), asked only when the reader taps 'search the network too'. */ searchFetcher?: Fetcher; storage?: KV; languages?: readonly string[]; location: Pick<Location, 'hash'>; onHash: (cb: () => void) => void; setHash: (h: string) => void
   /** Without these the app is read-only. */
   signer?: SignerApi; publisher?: Publisher; relays?: string[]; copy?: (text: string) => void; nowMs?: () => number
@@ -109,7 +112,7 @@ const GUEST_SETTINGS: Settings = { rules: { repeatedText: false, sameToMany: fal
 export { parseRoute }
 
 export function startApp(root: HTMLElement, deps: Deps): void {
-  const fetcher = memo(deps.fetcher)
+  const fetcher = keeping(memo(deps.fetcher), deps.keep, () => me)
   const kv = deps.storage
   const { signer, publisher } = deps
   // Checks a little later that what was published is really on each relay, and sends the same signed event again where it is not (net/delivery.ts).
@@ -1235,7 +1238,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     const pills = h('div', { class: 'lang', role: 'group', 'aria-label': 'Language' }, ...(['en', 'es'] as const).map((l) =>
       h('button', { type: 'button', 'aria-pressed': String(lang === l), onClick: () => { if (lang !== l) { lang = l; safeSet(kv, 'lang', lang); guestPick = null; void load() } } }, l.toUpperCase())))
     const statusEl = me && status ? h('p', { class: 'status loading', role: 'status' }, h('span', {}, status)) : null
-    const doSignOut = () => { confirmingSignOut = false; safeSet(kv, feedCacheKey(), null); me = null; session = null; body = null; shownRoute = ''; forgetAccount(); safeSet(kv, 'me', null); void signer?.disconnect(); composer = review = result = null; flash = null; deps.setHash(''); draw() }
+    const doSignOut = () => { confirmingSignOut = false; safeSet(kv, feedCacheKey(), null); void fetcher.forget(); me = null; session = null; body = null; shownRoute = ''; forgetAccount(); safeSet(kv, 'me', null); void signer?.disconnect(); composer = review = result = null; flash = null; deps.setHash(''); draw() }
     const signOut = confirmingSignOut
       ? h('div', { class: 'confirm-signout', role: 'alertdialog', 'aria-label': t(lang, 'signOut') }, h('p', {}, t(lang, 'confirmSignOut')),
         h('p', { class: 'buttons' }, h('button', { type: 'button', class: 'danger', onClick: doSignOut }, t(lang, 'signOut')), ' ', h('button', { type: 'button', onClick: () => { confirmingSignOut = false; draw() } }, t(lang, 'cancel'))))

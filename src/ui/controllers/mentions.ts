@@ -25,6 +25,7 @@ export interface MentionsDeps {
 
 export function createMentions(d: MentionsDeps) {
   const kv = d.kv
+  const nowMs = () => d.nowMs?.() ?? Date.now()
   // activity around my notes: what is new since the last time the Mentions tab was open
   const seenKey = () => `seen:${d.me()}`
   let seenAt: number | null = null // unix seconds of the last visit to Mentions
@@ -49,12 +50,14 @@ export function createMentions(d: MentionsDeps) {
     knownFollowers = s; safeSet(kv, followersKey(), JSON.stringify([...s]))
   }
   // the newest list of every known follower is checked now and then (not at every look): that is how somebody who stopped following is noticed
-  const VERIFY_EVERY_MS = 30 * 60_000
-  let lastVerify = 0
-  const activityOptions = () => ({ known: loadKnown() ?? undefined, verifyKnown: lastVerify === 0 || (d.nowMs?.() ?? Date.now()) - lastVerify > VERIFY_EVERY_MS })
+  // (it brings the whole list of each one, from every relay: tens of MB), so when it was last done is remembered between visits
+  const VERIFY_EVERY_MS = 6 * 3_600_000
+  const verifiedKey = () => `followersVerified:${d.me()}`
+  const lastVerify = () => { const n = Number(safeGet(kv, verifiedKey())); return Number.isFinite(n) && n <= nowMs() ? n : 0 }
+  const activityOptions = () => ({ known: loadKnown() ?? undefined, verifyKnown: lastVerify() === 0 || nowMs() - lastVerify() > VERIFY_EVERY_MS })
   /** Who stopped following is forgotten (they count again as new if they come back), and the check is remembered. */
   const afterActivity = (a: Activity, verified: boolean) => {
-    if (verified) lastVerify = d.nowMs?.() ?? Date.now()
+    if (verified) safeSet(kv, verifiedKey(), String(nowMs()))
     // a reaction, repost or reply that arrived after a note's numbers were counted: count that note again (the PWA can stay open for hours)
     d.recountAfter(a)
     if (!a.gone.length) return
@@ -69,7 +72,15 @@ export function createMentions(d: MentionsDeps) {
   const markSeen = () => { seenAt = d.nowSec(); safeSet(kv, seenKey(), String(seenAt)); badge = 0 }
 
   /** Looks for what is new around my notes since the last visit to Mentions and shows how many things the filter lets through as a number on the tab. */
-  async function poll(): Promise<void> {
+  // One look at a time: every time the feed is built it asks for one, and three at once at the start each asked for every follower's list. A look asked
+  // for while another runs is made after it (once): by then only what is new is asked for.
+  let looking: Promise<void> | null = null, again = false
+  function poll(): Promise<void> {
+    if (looking) { again = true; return looking }
+    return (looking = (async () => { do { again = false; await look() } while (again) })().finally(() => { looking = null }))
+  }
+  async function look(): Promise<void> {
+    const who = d.me()
     if (!d.me() || !d.session() || d.onMentions()) return
     if (seenAt === null) loadSeen()
     try {
@@ -77,6 +88,7 @@ export function createMentions(d: MentionsDeps) {
       // only what is new since the last visit to Mentions (with two minutes of margin), unless it is time to check every follower again (then everything)
       const base = activityOptions(), incremental = seenAt !== null && loadKnown() !== null && !base.verifyKnown
       const opts = incremental ? { ...base, since: seenAt! - 120 } : base, a = await loadActivity(d.fetcher, d.ctx(), d.settings(), opts)
+      if (d.me() !== who) return // another account now: this says nothing about it
       const before = followerCount()
       afterActivity(a, !!opts.verifyKnown)
       if (loadKnown() === null) saveKnown(new Set(a.followers)) // the first look at followers only learns who they are
@@ -95,6 +107,6 @@ export function createMentions(d: MentionsDeps) {
     /** Leaving Mentions: the next visit marks as new what came after it. */
     unmark: () => { markFrom = null; followersMark = null },
     /** Switching account: nothing remembered about the notifications of the previous one may leak into the next. */
-    reset: () => { lastVerify = 0; seenAt = null; markFrom = null; badge = 0; knownFollowers = null; followersMark = null; followersSeen.clear() },
+    reset: () => { seenAt = null; markFrom = null; badge = 0; knownFollowers = null; followersMark = null; followersSeen.clear() },
   }
 }

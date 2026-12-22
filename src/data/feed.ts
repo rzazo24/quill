@@ -4,7 +4,7 @@ import { COMMENT_KIND } from '../core/thread.js'
 import { isReply, threadRefs } from '../core/thread.js'
 import { analyse, judge, judgeAll, type Context, type Judged, type Settings, DEFAULT_SETTINGS } from '../core/verdict.js'
 import { newestPerAuthor, nameOf, pictureOf } from './lists.js'
-import { queryAuthors, type Fetcher } from '../net/fetcher.js'
+import { newestOf, queryAuthors, type Fetcher } from '../net/fetcher.js'
 import { fetchOriginals, loadRepostRefs, mergeFeed } from './reposts.js'
 import { fromOutbox, repliesFromInbox, withinPatience } from './outbox.js'
 
@@ -118,7 +118,7 @@ export async function loadNote(f: Fetcher, id: string, ctx: Context, settings: S
 export async function loadNames(f: Fetcher, pubkeys: string[], pictures?: Map<string, string>): Promise<Map<string, string>> {
   const out = new Map<string, string>()
   const unique = [...new Set(pubkeys)]
-  for (const [pk, e] of newestPerAuthor(await queryAuthors(f, { kinds: [0], limit: 200 }, unique))) {
+  for (const [pk, e] of newestPerAuthor((await newestOf(f, 0, unique)).events)) {
     const n = nameOf(e)
     if (n) out.set(pk, n)
     const pic = pictures ? pictureOf(e) : undefined

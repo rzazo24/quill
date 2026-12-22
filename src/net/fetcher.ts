@@ -12,6 +12,11 @@ export interface QueryOptions { quick?: boolean; grace?: number; also?: string[]
 
 export interface Fetcher {
   query(filter: Filter, options?: QueryOptions): Promise<Event[]>
+  /** The newest profile or follow list of each author, kept on this device between visits (net/keep.ts); `absent`: asked not long ago, and the relays have none.
+   *  Only for reading, never as the base of something to publish. */
+  newest?(kind: 0 | 3, authors: string[]): Promise<{ events: Event[]; absent: ReadonlySet<string> }>
+  /** Keeps events found some other way, for the next time. */
+  remember?(kind: 0 | 3, events: Event[]): Promise<void>
   /** Drops every open connection, so the next question opens fresh ones. A phone that put the app in the background may have cut them without
    *  telling it: a question sent down such a connection only times out, and "nothing came" would read as "nothing new". */
   reconnect?(): void
@@ -182,6 +187,11 @@ export async function queryAuthors(f: Fetcher, base: Filter, authors: string[], 
   const parts = await Promise.all(chunks.map((c) => (options ? f.query({ ...base, authors: c }, options) : f.query({ ...base, authors: c }))))
   const seen = new Set<string>()
   return parts.flat().filter((e) => !seen.has(e.id) && seen.add(e.id))
+}
+
+/** The newest profile or follow list of each author: from this device if it keeps them, otherwise from the relays. For reading only. */
+export async function newestOf(f: Fetcher, kind: 0 | 3, authors: string[]): Promise<{ events: Event[]; absent: ReadonlySet<string> }> {
+  return f.newest ? f.newest(kind, authors) : { events: await queryAuthors(f, { kinds: [kind], limit: 200 }, authors), absent: new Set() }
 }
 
 /** Remembers answers for the life of the page, so changing a filter setting re-judges without asking the relays again. `clear()` is "refresh".

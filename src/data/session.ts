@@ -2,7 +2,7 @@
 import type { Context } from '../core/verdict.js'
 import { buildGraph, type GraphInfo } from './graph.js'
 import { followsOf, mutesOf, newestPerAuthor } from './lists.js'
-import { queryAuthors, type Fetcher } from '../net/fetcher.js'
+import { newestOf, queryAuthors, type Fetcher } from '../net/fetcher.js'
 
 /** Most follow lists fetched for the graph: bounds the work for people who follow thousands. */
 export const MAX_GRAPH_FOLLOWS = 500
@@ -30,13 +30,16 @@ export async function loadOwnLists(f: Fetcher, me: string): Promise<{ follows: S
 export async function loadGraphInfo(f: Fetcher, me: string, follows: ReadonlySet<string>): Promise<GraphInfo> {
   const graphOwners = [...follows].slice(0, MAX_GRAPH_FOLLOWS)
   const lists = new Map<string, string[]>()
-  for (const [owner, e] of newestPerAuthor(await queryAuthors(f, { kinds: [3], limit: 200 }, graphOwners))) lists.set(owner, followsOf(e))
+  const { events, absent } = await newestOf(f, 3, graphOwners)
+  for (const [owner, e] of newestPerAuthor(events)) lists.set(owner, followsOf(e))
   // the lists the reader's relays do not have: asked of a relay that keeps profiles, follow lists and relay lists for everybody (nothing else is read there)
-  const missing = graphOwners.filter((k) => !lists.has(k))
+  const missing = graphOwners.filter((k) => !lists.has(k) && !absent.has(k))
   if (missing.length) {
     const found = await queryAuthors(f, { kinds: [3], limit: 200 }, missing, 100, { only: LIST_RELAYS, quick: true, grace: 300 }).catch(() => [])
     for (const [owner, e] of newestPerAuthor(found.filter((e) => e.kind === 3 && missing.includes(e.pubkey)))) lists.set(owner, followsOf(e))
+    void f.remember?.(3, found.filter((e) => missing.includes(e.pubkey)))
   }
+  performance.mark?.('quill:graph') // read by test/bench-load.mjs
   return buildGraph(me, follows, lists, graphOwners.length)
 }
 

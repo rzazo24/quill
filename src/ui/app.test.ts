@@ -672,7 +672,7 @@ describe('followers who leave, and stale relays', () => {
     await a.go('#/me'); await tick(300); expect(counts(a)).toBe('1 following · ~3 followers')
     events.splice(events.findIndex((e) => e.pubkey === key(2) && e.created_at === 9000), 1, list3(2, 9500, false)) // 2 leaves: a newer list without you
     a.poll(); await tick(300); expect(counts(a)).toBe('1 following · ~3 followers') // the check of known followers is not due yet (they are not fetched at every look)
-    later(31); a.poll(); await tick(300); expect(counts(a)).toBe('1 following · ~2 followers'); expect(known(a)).not.toContain(key(2)); expect(known(a)).toContain(key(1))
+    later(361); a.poll(); await tick(300); expect(counts(a)).toBe('1 following · ~2 followers'); expect(known(a)).not.toContain(key(2)); expect(known(a)).toContain(key(1))
   })
   it('a relay with an old copy of somebody\'s list does not announce a follower who is not one', async () => {
     clock.now = NOW * 1000; const events = [...base(), list3(1, 9000)]; const a = start(events); await tick(300); expect(badge(a)).toBeNull()
@@ -681,13 +681,13 @@ describe('followers who leave, and stale relays', () => {
   })
   it('somebody who comes back after leaving is announced as new again', async () => {
     clock.now = NOW * 1000; const events = [...base(), list3(1, 9000), list3(2, 9000)]; const a = start(events); await tick(300)
-    events.splice(events.findIndex((e) => e.pubkey === key(2) && e.created_at === 9000), 1, list3(2, 9500, false)); later(31); a.poll(); await tick(300); expect(known(a)).not.toContain(key(2))
+    events.splice(events.findIndex((e) => e.pubkey === key(2) && e.created_at === 9000), 1, list3(2, 9500, false)); later(361); a.poll(); await tick(300); expect(known(a)).not.toContain(key(2))
     events.push(list3(2, 9900, true)); a.poll(); await tick(300); expect(badge(a)).toBe('1') // follows again: new
   })
   it('a known follower a relay does not return is still counted when their newest list names you', async () => {
     clock.now = NOW * 1000; const events = [...base(), list3(1, 9000), list3(2, 9000)]; const a = start(events); await tick(300)
     events.splice(events.findIndex((e) => e.pubkey === key(2) && e.created_at === 9000), 1) // the relay forgot their list entirely
-    later(31); a.poll(); await tick(300); await a.go('#/me'); await tick(300); expect(counts(a)).toBe('1 following · ~2 followers') // no list anywhere: not proof of leaving
+    later(361); a.poll(); await tick(300); await a.go('#/me'); await tick(300); expect(counts(a)).toBe('1 following · ~2 followers') // no list anywhere: not proof of leaving
   })
 })
 

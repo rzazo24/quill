@@ -34,7 +34,7 @@ export function createReach(d: ReachDeps) {
   /** Counts what the given notes got, a moment after the page is up, and builds the page once more with the numbers (the answers are remembered: no new questions). */
   function queueReach(ids: string[]): void {
     const todo = ids.filter((id) => !reachAsked.has(id))
-    if (!todo.length) return
+    if (!todo.length || !d.session()) return // no account loaded (signing out, or loading again): asked for when the note is next drawn
     const now = Math.floor((d.nowMs?.() ?? Date.now()) / 1000)
     for (const id of todo) { reachAsked.add(id); reachAskedAt.set(id, now) }
     const who = d.me(), s = d.session()

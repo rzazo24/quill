@@ -1,7 +1,8 @@
 import './style.css'
 import { poolFetcher } from './net/fetcher.js'
 import { SEARCH_RELAYS } from './data/search.js'
-import { workerVerifier } from './net/verifier.js'
+import { browserStore } from './net/keep.js'
+import { verifyHere, workerVerifier } from './net/verifier.js'
 import { poolPublisher } from './net/publisher.js'
 import { probeRelay } from './net/relays.js'
 import { checkRelay } from './net/relaycheck.js'
@@ -35,10 +36,13 @@ addEventListener('scroll', () => setTimeout(unlift, 100), { passive: true })
 import { isNewer } from './ui/update.js'
 
 const storage = ((): Storage | undefined => { try { return window.localStorage } catch { return undefined } })()
+const verifyMany = typeof Worker === 'undefined' ? undefined : workerVerifier(() => new Worker(new URL('./net/verify.worker.ts', import.meta.url), { type: 'module' }), Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)))
+const idb = ((): IDBFactory | undefined => { try { return window.indexedDB ?? undefined } catch { return undefined } })()
 let relays: string[] = [] // set by the app at start, then whenever the reader edits the list in Settings
 const current = () => relays
 startApp(document.getElementById('app')!, {
-  fetcher: poolFetcher(current, 6000, typeof Worker === 'undefined' ? undefined : workerVerifier(() => new Worker(new URL('./net/verify.worker.ts', import.meta.url), { type: 'module' }), Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)))),
+  fetcher: poolFetcher(current, 6000, verifyMany),
+  keep: browserStore(idb, verifyMany ?? verifyHere),
   searchFetcher: poolFetcher(SEARCH_RELAYS, 6000),
   publisher: poolPublisher(current),
   setRelays: (list) => { relays = list },
