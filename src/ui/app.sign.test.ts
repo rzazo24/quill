@@ -662,7 +662,11 @@ describe('sharing a note', () => {
     const pub = publisherFake(); const a = boot({ pub, signer: fakeSigner(), verifyAll: true }); await tick(200); await a.go('#/settings'); await tick(100)
     const input = a.root.querySelector('section.rescue input[type=file]') as HTMLInputElement
     const file = new File([JSON.stringify({ events: [mine, theirs] })], 'backup.json', { type: 'application/json' })
-    Object.defineProperty(input, 'files', { value: [file] }); input.dispatchEvent(new Event('change')); await tick(600)
+    Object.defineProperty(input, 'files', { value: [file] }); input.dispatchEvent(new Event('change')); await tick(100)
+    expect(pub.sent).toHaveLength(0) // read, not sent: first the reader chooses where
+    const pick = a.root.querySelectorAll<HTMLInputElement>('section.rescue .rescue-pick input'); expect(pick).toHaveLength(2); pick[1]!.click(); await tick(50)
+    await click(a.root, 'Send 1 of 2'); await tick(600)
+    expect(pub.sent.map((x) => x.only)).toEqual([['wss://r1.example']])
     const sent = pub.sent.map((x) => x.event.id)
     expect(sent.every((id) => id === mine.id)).toBe(true); expect(sent.length).toBeGreaterThan(0)
     const card = a.root.querySelector('section.rescue')!

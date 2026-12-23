@@ -81,6 +81,11 @@ describe('your notes, safe', () => {
     expect(nextBatch(lacking, () => true, 0).get(A)).toHaveLength(5); expect(lacking.get(A)![0]!.content).toBe('n 0')
   })
 
+  it('deletions wait for the last batch, even the newest ones', () => {
+    const note = ev(me, 'old', { created_at: 1 }), newer = ev(me, 'newer', { created_at: 2 }), del = ev(me, '', { kind: 5, created_at: 9, tags: [['e', note.id]] })
+    expect(nextBatch(new Map([[A, [del, note, newer]]]), () => true, 2).get(A)!.map((e) => e.id)).toEqual([newer.id, note.id])
+  })
+
   it('after a batch: what landed counts as there, what was refused or not served is not offered again, what was never sent still waits', () => {
     const [landed, refused, unsent, notServed, later] = ['landed', 'refused', 'unsent', 'notServed', 'later'].map((x) => ev(me, x)) as [Event, Event, Event, Event, Event]
     const all = [landed, refused, unsent, notServed, later], scan = { notes: new Map(all.map((e) => [e.id, e])), where: new Map(all.map((e) => [e.id, new Set([B])])), perRelay: [{ relay: A, count: 0, failed: false }, { relay: B, count: 5, failed: false }] }

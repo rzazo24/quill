@@ -45,4 +45,15 @@ describe('your notes, safe: which relays, and in batches', () => {
     expect(sent.filter(([r]) => r === B)[10]![1]).toBe('n 49')
     expect(new Set(sent.filter(([r]) => r === B).map(([, c]) => c)).size).toBe(20)
   })
+  it('a file: nothing goes out until the reader sends it, then in batches to the picked relays only', async () => {
+    const { ctl, sent, send, lacks } = await checked()
+    const events = Array.from({ length: 30 }, (_, i) => ev(me, `f ${i}`, { created_at: 5000 + i }))
+    ctl.props().onRestore!(new File([JSON.stringify(events)], 'b.json')); await vi.advanceTimersByTimeAsync(1000)
+    expect(ctl.props().state.phase).toBe('loaded'); expect(sent).toHaveLength(0); expect(lacks()).toEqual([[A, 30, true], [B, 30, true], [C, 30, true]])
+    for (const r of [A, C]) ctl.props().choice!.onRelay(r, false)
+    ctl.props().choice!.onBatch(25); await send()
+    expect(sent).toHaveLength(25); expect(sent.every(([r]) => r === B)).toBe(true); expect(lacks()![1]).toEqual([B, 5, true])
+    await send(); expect(sent).toHaveLength(30); expect(lacks()).toEqual([[A, 30, false], [C, 30, false]])
+    ctl.props().onScan(); await vi.advanceTimersByTimeAsync(100); expect(ctl.props().choice!.file).toBe(false) // a new check takes the place of the file
+  })
 })

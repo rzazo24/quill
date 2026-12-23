@@ -31,6 +31,7 @@ export function createRescue(d: RescueDeps): { props: () => RescueProps; reset: 
   let rescueMissed: NostrEvent[] = [] // what the copies since the last check, or the last restore, could not land, for the file that feeds it back in
   let missedAt = new Map<string, NostrEvent>() // the same, by relay and note: a later batch may land what an earlier one did not get to send
   let rescueScan: Scan | null = null // the last check, brought up to date after each batch
+  let fromFile = false // what waits to be sent comes from a file, not from the check
   let off = new Set<string>(), batch = BATCHES[1]! // the relays the reader left out, and how many notes each relay gets at a time (0: all)
   let restoreNote = '' // what the last restored file held (how many events, how many left out)
   let rescue: RescueState = { phase: 'idle' }, rescueLacking: Map<string, NostrEvent[]> | null = null, rescueSaving: boolean | 'failed' | 'done' = false, rescueSaved = 0
@@ -44,19 +45,20 @@ export function createRescue(d: RescueDeps): { props: () => RescueProps; reset: 
     if (el && (next.phase === 'scanning' || next.phase === 'copying')) el.textContent = t(d.lang(), next.phase === 'scanning' ? 'rescueScanning' : 'rescueCopying', { done: next.done, of: next.of })
     else d.draw()
   }
+  const busy = () => rescue.phase === 'scanning' || rescue.phase === 'copying'
   function scanned(scan: Scan): ScannedState {
     const cov = coverage(scan, d.relays())
     return { phase: 'scanned', total: cov.total, single: cov.single, missing: cov.missing, perRelay: scan.perRelay.map((r) => ({ ...r })) }
   }
   async function scanRescue(): Promise<void> {
     const me = d.me()
-    if (!me || rescue.phase === 'scanning' || rescue.phase === 'copying') return
+    if (!me || busy()) return
     const who = me, list = rescueRelays()
     rescue = { phase: 'scanning', done: 0, of: list.length }; d.draw()
     try {
       const scan = await scanNotes(d.fetcher, who, list, (done) => { if (d.me() === who && rescue.phase === 'scanning') rescueProgress({ ...rescue, done }) }) // never the remembered answers: this is about what the relays hold NOW
       if (d.me() !== who) return
-      rescueScan = scan; rescueLacking = coverage(scan, d.relays()).lacking
+      rescueScan = scan; fromFile = false; rescueLacking = coverage(scan, d.relays()).lacking
       off = new Set(); missedAt = new Map(); rescueMissed = []
       rescue = scanned(scan)
     } catch { rescue = { phase: 'idle' } }
@@ -65,34 +67,32 @@ export function createRescue(d: RescueDeps): { props: () => RescueProps; reset: 
   /** One batch: the picked relays get their next notes, then it stops and says what happened; the rest waits for another tap. */
   async function copyRescue(): Promise<void> {
     const me = d.me(), publisher = d.publisher, scan = rescueScan, lacking = rescueLacking
-    if (!me || !publisher || !scan || !lacking || (rescue.phase !== 'scanned' && rescue.phase !== 'copied')) return
+    if (!me || !publisher || !lacking || (rescue.phase !== 'scanned' && rescue.phase !== 'loaded' && rescue.phase !== 'copied')) return
     const who = me, going = nextBatch(lacking, (r) => !off.has(r), batch)
     if (!going.size) return
-    rescue = { phase: 'copying', done: 0, of: [...going.values()].reduce((n, l) => n + l.length, 0), from: scanned(scan) }; d.draw()
+    rescue = { phase: 'copying', done: 0, of: [...going.values()].reduce((n, l) => n + l.length, 0), ...(scan ? { from: scanned(scan) } : {}) }; d.draw()
     const results = await copyNotes(publisher, going, (done, of) => { if (d.me() === who && rescue.phase === 'copying') rescueProgress({ ...rescue, done, of }) })
     if (d.me() !== who) return
-    const checked = await finishCopy(who, going, results)
+    const checked = await finishCopy(who, going, results, fromFile ? snapshots([...new Map([...going.values()].flat().map((e) => [e.id, e])).values()]) : undefined)
     if (!checked) return
     rescueLacking = afterBatch(scan, lacking, going, checked)
     for (const r of checked) if (r.untried) off.add(r.relay) // it refused too many in a row: the next batch leaves it out unless the reader picks it again
     d.draw()
   }
-  /** A file saved here (or any JSON list of events): this account's signed events go back to its relays, unchanged. */
+  /** A file saved here (or any JSON list of events): this account's signed events are ready to go back, unchanged, to the relays the reader picks. */
   async function restoreRescue(file: File): Promise<void> {
     const me = d.me(), publisher = d.publisher
-    if (!me || !publisher || rescue.phase === 'scanning' || rescue.phase === 'copying') return
+    if (!me || !publisher || busy()) return
     const who = me
     let text = ''
     try { text = await file.text() } catch { text = '' }
+    if (d.me() !== who || busy()) return // something else began while the file was read
     const { events, skipped } = readBackup(text, who, d.verify)
     if (!events.length) { restoreNote = t(d.lang(), 'rescueRestoreNone'); return d.draw() }
     restoreNote = [t(d.lang(), 'rescueRestoreRead', { n: events.length }), skipped ? t(d.lang(), 'rescueRestoreSkipped', { n: skipped }) : ''].filter(Boolean).join(' · ')
-    const lacking = new Map(rescueRelays().map((r) => [r, events]))
-    rescue = { phase: 'copying', done: 0, of: events.length * lacking.size }; d.draw()
-    const results = await copyNotes(publisher, lacking, (done, of) => { if (d.me() === who && rescue.phase === 'copying') rescueProgress({ ...rescue, done, of }) })
-    if (d.me() !== who) return
-    rescueLacking = null; rescueScan = null; missedAt = new Map()
-    await finishCopy(who, lacking, results, snapshots(events))
+    rescueLacking = new Map(rescueRelays().map((r) => [r, events])); rescueScan = null; fromFile = true
+    off = new Set(); missedAt = new Map(); rescueMissed = []
+    rescue = { phase: 'loaded' }; d.draw()
   }
   /** After sending: ask each relay what it really kept (an "ok" is not a copy), then show it, with what did not land ready to download. */
   async function finishCopy(who: string, sent: Map<string, NostrEvent[]>, results: CopyResult[], snaps?: { kind: number; at: number }[]): Promise<CopyResult[] | null> {
@@ -131,13 +131,13 @@ export function createRescue(d: RescueDeps): { props: () => RescueProps; reset: 
     if (!d.publisher || !rescueLacking) return undefined
     const relays = [...rescueLacking].filter(([, l]) => l.length).map(([relay, l]) => ({ relay, lacks: l.length, on: !off.has(relay) }))
     if (!relays.length) return undefined
-    return { relays, batch, batches: BATCHES, next: [...nextBatch(rescueLacking, (r) => !off.has(r), batch).values()].reduce((n, l) => n + l.length, 0),
+    return { relays, file: fromFile, batch, batches: BATCHES, next: [...nextBatch(rescueLacking, (r) => !off.has(r), batch).values()].reduce((n, l) => n + l.length, 0),
       onRelay: (relay, on) => { if (on) off.delete(relay); else off.add(relay); d.draw() }, onBatch: (n) => { batch = n; d.draw() } }
   }
 
   return {
     props: () => ({ state: rescue, choice: choice(), saving: rescueSaving, savedCount: rescueSaved, restoreNote, onSaveMissed: () => void saveMissed(), ...(d.publisher ? { onRestore: (f: File) => void restoreRescue(f) } : {}), onScan: () => void scanRescue(), onCopy: () => void copyRescue(), onSave: () => void saveRescue() }),
     /** Switching account: nothing of the previous one's check stays (the count of the last saved file does, as before). */
-    reset: () => { rescue = { phase: 'idle' }; rescueLacking = null; rescueScan = null; missedAt = new Map(); off = new Set(); rescueMissed = []; restoreNote = ''; rescueSaving = false },
+    reset: () => { rescue = { phase: 'idle' }; rescueLacking = null; rescueScan = null; fromFile = false; missedAt = new Map(); off = new Set(); rescueMissed = []; restoreNote = ''; rescueSaving = false },
   }
 }
