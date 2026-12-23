@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ev, pk } from '../core/testutil.js'
 import { answers, type Fetcher } from '../net/fetcher.js'
 import type { Publisher } from '../net/publisher.js'
-import { backupFile, checkHeld, collectBackup, copyNotes, coverage, missedEvents, readBackup, scanNotes, snapshots, type CopyResult } from './rescue.js'
+import { afterBatch, backupFile, checkHeld, collectBackup, copyNotes, coverage, missedEvents, nextBatch, readBackup, scanNotes, snapshots, type CopyResult } from './rescue.js'
 
 const me = pk('a'), other = pk('b')
 const A = 'wss://a.example', B = 'wss://b.example', C = 'wss://c.example'
@@ -72,6 +72,21 @@ describe('your notes, safe', () => {
     expect(sent.filter(([r]) => r === A).map(([, id]) => id).slice(0, 3)).toEqual([...fresh].reverse().map((e) => e.id)) // newest first
     expect(sent.filter(([r]) => r === C)).toHaveLength(3) // the slowed-down note was sent again
     expect(progress.at(-1)).toBe(21) // the notes never sent to B still count as done
+  })
+
+  it('a batch: only the picked relays, the newest of what each lacks; 0 is all of them', () => {
+    const list = Array.from({ length: 5 }, (_, i) => ev(me, `n ${i}`, { created_at: 100 + i })), lacking = new Map([[A, list], [B, list.slice(0, 2)], [C, []]])
+    const got = nextBatch(lacking, (r) => r !== B, 2)
+    expect([...got.keys()]).toEqual([A]); expect(got.get(A)!.map((e) => e.content)).toEqual(['n 4', 'n 3'])
+    expect(nextBatch(lacking, () => true, 0).get(A)).toHaveLength(5); expect(lacking.get(A)![0]!.content).toBe('n 0')
+  })
+
+  it('after a batch: what landed counts as there, what was refused or not served is not offered again, what was never sent still waits', () => {
+    const [landed, refused, unsent, notServed, later] = ['landed', 'refused', 'unsent', 'notServed', 'later'].map((x) => ev(me, x)) as [Event, Event, Event, Event, Event]
+    const all = [landed, refused, unsent, notServed, later], scan = { notes: new Map(all.map((e) => [e.id, e])), where: new Map(all.map((e) => [e.id, new Set([B])])), perRelay: [{ relay: A, count: 0, failed: false }, { relay: B, count: 5, failed: false }] }
+    const left = afterBatch(scan, new Map([[A, all], [C, [later]]]), new Map([[A, [landed, refused, unsent, notServed]]]), [{ relay: A, sent: 3, ok: 2, failed: 1, untried: 1, notServed: 1, missed: [refused, unsent, notServed] }])
+    expect(left.get(A)!.map((e) => e.content)).toEqual(['unsent', 'later']); expect(left.get(C)).toEqual([later]) // C was not in this batch
+    expect(scan.perRelay[0]!.count).toBe(1); expect(coverage(scan, [A, B])).toMatchObject({ single: 4, missing: 4 })
   })
 
   it('the file: everything published, from every relay, the newest of each list only, deleted notes left out', async () => {

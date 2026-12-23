@@ -798,27 +798,44 @@ export function renderSettings(p: SettingsPanelProps, v: View): HTMLElement {
 }
 
 /** "Your notes, safe": what is checked, the answer, the copy and the file. Nothing in it signs; copying sends notes already signed. */
-type ScannedState = { phase: 'scanned'; total: number; single: number; missing: number; toCopy: number; perRelay: { relay: string; count: number; failed: boolean }[] }
+export type ScannedState = { phase: 'scanned'; total: number; single: number; missing: number; perRelay: { relay: string; count: number; failed: boolean }[] }
 export type RescueState =
   | { phase: 'idle' }
   | { phase: 'scanning'; done: number; of: number }
   | ScannedState
   | { phase: 'copying'; done: number; of: number; /** what the check said, still shown while copying (the card keeps its size) */ from?: ScannedState; /** sent: now asking each relay what it really kept */ checking?: boolean }
   | { phase: 'copied'; results: { relay: string; ok: number; failed: number; reason?: string; held?: number; untried?: number; notServed?: number; newer?: number }[]; /** events that did not land somewhere */ missed?: number; /** the replaceable lists sent, with their dates */ snapshots?: { kind: number; at: number }[] }
-export interface RescueProps { state: RescueState; saving: boolean | 'failed' | 'done'; savedCount?: number; onScan: () => void; onCopy: () => void; onSave: () => void; /** a saved file, sent back to the relays as it is */ onRestore?: (file: File) => void; restoreNote?: string; onSaveMissed?: () => void }
+/** What can be sent now: the relays that lack notes, whether each one is picked, and how many notes each gets at a time (0: all). `next`: how many the button sends. */
+export interface RescueChoice { relays: { relay: string; lacks: number; on: boolean }[]; batch: number; batches: number[]; next: number; onRelay: (relay: string, on: boolean) => void; onBatch: (n: number) => void }
+export interface RescueProps { state: RescueState; /** missing: nothing to send */ choice?: RescueChoice; saving: boolean | 'failed' | 'done'; savedCount?: number; onScan: () => void; onCopy: () => void; onSave: () => void; /** a saved file, sent back to the relays as it is */ onRestore?: (file: File) => void; restoreNote?: string; onSaveMissed?: () => void }
 
 export function renderRescue(p: RescueProps, v: View): HTMLElement {
   const s = p.state, host = (u: string) => u.replace(/^wss:\/\//, '')
   const body: Child[] = []
+  const again = (disabled = false) => h('button', { type: 'button', class: 'link', ...(disabled ? { disabled: true } : { onClick: p.onScan }) }, t(v.lang, 'rescueAgain'))
+  /** The relays to send to and the size of the batch; still, but shown, while a batch is on its way. */
+  const choose = (c: RescueChoice, busy: boolean): Child[] => [
+    h('h3', {}, t(v.lang, 'rescueWhere')),
+    h('ul', { class: 'rescue-relays rescue-pick' }, ...c.relays.map((r) => h('li', {}, h('label', { class: 'check' },
+      h('span', {}, h('span', { class: 'url' }, host(r.relay)), h('br'), h('span', { class: 'meta' }, t(v.lang, 'rescueLacks', { n: r.lacks }))),
+      h('input', { type: 'checkbox', role: 'switch', 'data-keep-focus': `rescue ${r.relay}`, ...(r.on ? { checked: true } : {}), ...(busy ? { disabled: true } : {}), onChange: (e: Event) => c.onRelay(r.relay, (e.target as HTMLInputElement).checked) }))))),
+    h('h3', {}, t(v.lang, 'rescueBatch')),
+    h('div', { class: 'seg', role: 'group', 'aria-label': t(v.lang, 'rescueBatch') }, ...c.batches.map((n) => h('button', { type: 'button', 'aria-pressed': String(n === c.batch), 'data-keep-focus': `rescue batch ${n}`, ...(busy ? { disabled: true } : { onClick: () => c.onBatch(n) }) }, n ? String(n) : t(v.lang, 'rescueBatchAll')))),
+    h('p', { class: 'meta' }, t(v.lang, 'rescueBatchHelp'))]
+  const send = (c: RescueChoice) => {
+    const all = c.relays.reduce((n, r) => n + r.lacks, 0)
+    return h('button', { type: 'button', class: 'primary', ...(c.next ? { onClick: p.onCopy } : { disabled: true }) }, !c.next ? t(v.lang, 'rescueCopyNone') : c.next === all ? t(v.lang, 'rescueCopy', { n: all }) : t(v.lang, 'rescueCopyPart', { n: c.next, of: all }))
+  }
   if (s.phase === 'idle') body.push(h('p', {}, h('button', { type: 'button', onClick: p.onScan }, t(v.lang, 'rescueScan'))))
   else if (s.phase === 'scanning') body.push(h('p', { class: 'status loading rescue-progress', role: 'status' }, h('span', {}, t(v.lang, 'rescueScanning', { done: s.done, of: s.of }))))
   else if (s.phase === 'scanned' || (s.phase === 'copying' && s.from)) {
     const sc = s.phase === 'scanned' ? s : s.from!
     body.push(h('p', { class: 'rescue-summary' }, h('strong', {}, t(v.lang, sc.total === 1 ? 'rescueTotalOne' : 'rescueTotal', { n: sc.total })), sc.total ? ` · ${t(v.lang, 'rescueSingle', { n: sc.single })} · ${t(v.lang, 'rescueMissing', { n: sc.missing })}` : ''))
     body.push(h('ul', { class: 'rescue-relays' }, ...sc.perRelay.map((r) => h('li', {}, h('span', { class: 'url' }, host(r.relay)), ' ', h('span', { class: r.failed ? 'meta error' : 'meta' }, r.failed ? t(v.lang, 'rescueNoAnswer') : String(r.count))))))
-    body.push(s.phase === 'copying' ? h('p', {}, h('button', { type: 'button', class: 'primary rescue-progress', disabled: true, role: 'status' }, h('span', {}, (s.checking ? t(v.lang, 'rescueChecking') : t(v.lang, 'rescueCopying', { done: s.done, of: s.of })))), ' ', h('button', { type: 'button', class: 'link', disabled: true }, t(v.lang, 'rescueAgain'))) // the same buttons, still: the card keeps its size
-      : sc.toCopy ? h('p', {}, h('button', { type: 'button', class: 'primary', onClick: p.onCopy }, t(v.lang, 'rescueCopy', { n: sc.toCopy })), ' ', h('button', { type: 'button', class: 'link', onClick: p.onScan }, t(v.lang, 'rescueAgain')))
-      : h('p', {}, h('span', { class: 'meta' }, t(v.lang, sc.total ? 'rescueAllGood' : 'rescueNothing')), ' ', h('button', { type: 'button', class: 'link', onClick: p.onScan }, t(v.lang, 'rescueAgain'))))
+    if (p.choice) body.push(...choose(p.choice, s.phase === 'copying'))
+    body.push(s.phase === 'copying' ? h('p', {}, h('button', { type: 'button', class: 'primary rescue-progress', disabled: true, role: 'status' }, h('span', {}, (s.checking ? t(v.lang, 'rescueChecking') : t(v.lang, 'rescueCopying', { done: s.done, of: s.of })))), ' ', again(true)) // the same buttons, still: the card keeps its size
+      : p.choice ? h('p', {}, send(p.choice), ' ', again())
+      : h('p', {}, sc.total && sc.missing ? null : h('span', { class: 'meta' }, t(v.lang, sc.total ? 'rescueAllGood' : 'rescueNothing')), ' ', again()))
   } else if (s.phase === 'copying') body.push(h('p', { class: 'status loading rescue-progress', role: 'status' }, h('span', {}, (s.checking ? t(v.lang, 'rescueChecking') : t(v.lang, 'rescueCopying', { done: s.done, of: s.of })))))
   else {
     // three different failures, kept apart: refused when written, never sent (the relay had refused too many), accepted but not served
@@ -835,7 +852,8 @@ export function renderRescue(p: RescueProps, v: View): HTMLElement {
     if (s.results.some(lost)) body.push(h('p', { class: 'meta' }, t(v.lang, 'rescueNotHeldHelp')))
     if (s.snapshots?.length) body.push(h('p', { class: 'meta rescue-snapshots' }, t(v.lang, 'rescueSnapshots'), ' ', s.snapshots.map((x) => `${x.kind === 0 ? t(v.lang, 'rescueKindProfile') : x.kind === 3 ? t(v.lang, 'rescueKindFollows') : x.kind === 10002 ? t(v.lang, 'rescueKindRelays') : `kind ${x.kind}`} ${new Date(x.at * 1000).toISOString().slice(0, 10)}`).join(' · ')))
     if (s.missed && p.onSaveMissed) body.push(h('p', {}, h('button', { type: 'button', onClick: p.onSaveMissed }, icon('download', 16), t(v.lang, 'rescueSaveMissed', { n: s.missed }))))
-    body.push(h('p', {}, h('button', { type: 'button', class: 'link', onClick: p.onScan }, t(v.lang, 'rescueAgain'))))
+    if (p.choice) body.push(...choose(p.choice, false), h('p', {}, send(p.choice), ' ', again()))
+    else body.push(h('p', {}, again()))
   }
   const saving = p.saving === true ? h('p', { class: 'status loading', role: 'status' }, h('span', {}, t(v.lang, 'rescueSaving')))
     : h('p', {}, h('button', { type: 'button', onClick: p.onSave }, icon('download', 16), t(v.lang, 'rescueSave')), p.saving === 'failed' ? h('span', { class: 'error' }, ' ', t(v.lang, 'rescueSaveFailed')) : p.saving === 'done' ? h('span', { class: 'meta' }, ' ', t(v.lang, 'rescueSaved', { n: p.savedCount ?? 0 })) : null)

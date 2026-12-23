@@ -67,6 +67,28 @@ export function coverage(scan: Scan, mine: string[]): Coverage {
   return { total: scan.notes.size, single, missing, lacking }
 }
 
+/** Pure: the next batch: for each relay the reader picked, the newest `size` of the notes it lacks (0: all of them). */
+export function nextBatch(lacking: Map<string, Event[]>, picked: (relay: string) => boolean, size: number): Map<string, Event[]> {
+  return new Map([...lacking].filter(([r, list]) => list.length && picked(r)).map(([r, list]) => [r, [...list].sort((a, b) => b.created_at - a.created_at).slice(0, size || list.length)]))
+}
+
+/**
+ * After a batch: writes in `scan` what landed and returns what is left for later batches. What a relay refused, or took and does not serve, is not offered to it again
+ * until the next check (or it would fill every batch); what was never sent, because the relay had refused too many in a row, still waits.
+ */
+export function afterBatch(scan: Scan, lacking: Map<string, Event[]>, sent: Map<string, Event[]>, results: CopyResult[]): Map<string, Event[]> {
+  const left = new Map(lacking)
+  for (const r of results) {
+    const missed = r.missed ?? [], missedIds = new Set(missed.map((e) => e.id))
+    const waiting = new Set(missed.slice(r.failed, r.failed + (r.untried ?? 0)).map((e) => e.id)) // `missed` holds the refused, then the never sent, then the not served
+    const batch = sent.get(r.relay) ?? [], there = scan.perRelay.find((p) => p.relay === r.relay)
+    for (const e of batch) if (!missedIds.has(e.id)) { scan.where.get(e.id)?.add(r.relay); if (there) there.count++ }
+    const done = new Set(batch.filter((e) => !waiting.has(e.id)).map((e) => e.id))
+    left.set(r.relay, (lacking.get(r.relay) ?? []).filter((e) => !done.has(e.id)))
+  }
+  return left
+}
+
 export interface CopyResult {
   relay: string; sent: number; ok: number; failed: number; reason?: string
   /** what did not land: refused, never tried after the relay gave up, or (after `checkHeld`) said "ok" but is not served */

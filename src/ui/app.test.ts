@@ -1706,7 +1706,7 @@ describe('your notes, safe (Settings)', () => {
   it('checks where your notes are, offers to copy the missing ones, and hands you a file with everything you published', async () => {
     const mine1 = ev(me, 'a note only on one relay', { created_at: 9000 }), mine2 = ev(me, 'another', { created_at: 9100 })
     const saved: { name: string; text: string }[] = []
-    const a = boot({ events: [...world, mine1, mine2], stored: { me }, elsewhere: { relay: 'wss://offchain.pub', events: [mine1, mine2, ev(me, '{"name":"me"}', { kind: 0 })], delayMs: 0 }, saveFile: (name, text) => { saved.push({ name, text }) } })
+    const a = boot({ sent: [], events: [...world, mine1, mine2], stored: { me }, elsewhere: { relay: 'wss://offchain.pub', events: [mine1, mine2, ev(me, '{"name":"me"}', { kind: 0 })], delayMs: 0 }, saveFile: (name, text) => { saved.push({ name, text }) } })
     await tick(300); await a.go('#/settings'); await tick(100)
     const card = () => a.root.querySelector('section.rescue')!
     expect(card().querySelector('h2')!.textContent).toBe('Your notes, safe')
