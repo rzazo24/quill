@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/weight.mjs",
     "test": "vitest run",
     "preview": "vite preview",
     "probe": "rolldown scripts/probe.ts --platform node --format esm --file .probe/probe.mjs --silent && node .probe/probe.mjs",
@@ -15,6 +15,7 @@
     "e2e:pwa": "node test/e2e-pwa.mjs",
     "e2e:shell": "node test/e2e-shell.mjs",
     "e2e:align": "node test/e2e-align.mjs",
+    "bench:scroll": "node test/bench-scroll.mjs",
     "screenshots": "node scripts/screenshots.mjs"
   },
   "dependencies": {

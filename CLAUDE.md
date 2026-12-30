@@ -13,11 +13,13 @@ npm run probe -- <npub>       # data layer against real relays (read-only), prin
 node test/e2e.mjs <npub>      # real browser (Playwright) on the `npm run build` output; screenshots in .e2e/
 npm test                      # vitest, src/**/*.test.ts
 npx vitest run src/core/verdict.test.ts
-npm run build                 # tsc -b && vite build
+npm run build                 # tsc -b && vite build, then scripts/weight.mjs: fails above the weight limit
+npm run bench:scroll          # how smooth Feeds scrolls (slowed processor, invented notes); run it before and after touching cards or lists
 ```
 
 ## Rules that must not erode
 
+- **Light and smooth** is what sets Quill apart (the user's decision, 2026-12-30). Before adding something, say what it weighs and whether it touches start-up or scrolling. The limit in `scripts/weight.mjs` is raised only on purpose, with the reason in the commit. Reference of `npm run bench:scroll` on the VPS, 2026-12-30, 4x slowed: first note 1.2 s, late frames 1.0-1.3 %, worst 130-170 ms, 3 long tasks (compare only on the same machine; Chromium, not Safari).
 - **Text first.** Never load anything external (video, previews, profile pictures, fonts from CDNs). The one exception: pictures linked in notes (`imageEl` in `ui/render.ts`, https only, `img-src 'self' https:`), loaded straight from their site only after a tap on a button naming it, or by themselves when the author, or a followed account that reposted or quotes the note, is followed, if the reader turned on the `autoImages` setting (off by default). Video files linked in notes (`videoEl`, `media-src https:`) get the same button but never load by themselves; video pages (YouTube…) stay links. Links are plain text with the whole address visible (`segments` in `core/text.ts`); no `innerHTML` with third-party text, ever: build DOM with `textContent`.
 - **The filter returns a verdict, not a boolean** (`core/verdict.ts`). A hidden note must always be able to say which rule and why; the UI folds it, never drops it. New rules must add a `RuleId`, params for the sentence, tests, and a row in the README table.
 - **Missing data is never evidence**: unloaded graph or absent profile hides nothing alone. People the user follows and the user themself are never hidden by behaviour rules, only by the user's own mutes.
