@@ -43,17 +43,23 @@ try {
     const t0 = Date.now(); await p.goto(`http://localhost:${PORT}/#/`, { waitUntil: 'domcontentloaded' })
     await p.waitForSelector('article.note', { timeout: 60000 }); const shown = Date.now() - t0
     await wait(4000)
+    const trace = [], finished = new Promise((r) => cdp.once('Tracing.tracingComplete', r)); cdp.on('Tracing.dataCollected', (d) => trace.push(...d.value))
+    await cdp.send('Tracing.start', { categories: 'cc,benchmark', transferMode: 'ReportEvents' })
     await p.evaluate(() => { window.__long.length = 0; window.__gaps = []; let last = performance.now(); const tick = (t) => { window.__gaps.push(t - last); last = t; window.__raf = requestAnimationFrame(tick) }; window.__raf = requestAnimationFrame((t) => { last = t; window.__raf = requestAnimationFrame(tick) }) })
     const distance = 20000 // the next pages of notes are built on the way down, as for a reader
     await cdp.send('Input.synthesizeScrollGesture', { x: 195, y: 500, yDistance: -distance, speed: 3000, gestureSourceType: 'mouse' }) // moved step by step like a hand does, not a jump (the pretend finger does not reach the page here)
     const got = await p.evaluate(() => { cancelAnimationFrame(window.__raf); return { gaps: window.__gaps, long: window.__long, top: document.querySelector('main.view').scrollTop, notes: document.querySelectorAll('main.view article.note').length, nodes: document.querySelectorAll('*').length } })
+    await cdp.send('Tracing.end'); await finished
+    // the frames the reader sees while the page moves: the browser scrolls apart from the page's own code, so that code can be busy without a stutter
+    const seen = trace.filter((e) => e.name === 'PipelineReporter' && e.ph === 'b').map((e) => e.args?.chrome_frame_reporter ?? e.args?.frame_reporter).filter((f) => f && f.scroll_state !== 'SCROLL_NONE' && f.state !== 'STATE_NO_UPDATE_DESIRED')
+    if (seen.length < 50) throw new Error(`only ${seen.length} scrolling frames in the trace: this Chromium reports them differently`)
     if (got.top < distance * 0.5) throw new Error(`the page did not scroll (${got.top} of ${distance})`)
     const g = [...got.gaps].sort((a, b) => a - b)
-    const r = { shown, notes: got.notes, nodes: got.nodes, frames: g.length, p95: g[Math.floor(g.length * 0.95)], worst: g.at(-1), late: 100 * g.filter((x) => x > 25).length / g.length, long: got.long.length }
+    const r = { scrollFrames: seen.length, dropped: seen.filter((f) => f.state === 'STATE_DROPPED').length, onPage: seen.filter((f) => f.scroll_state === 'SCROLL_MAIN_THREAD').length, shown, notes: got.notes, nodes: got.nodes, worst: g.at(-1), late: 100 * g.filter((x) => x > 25).length / g.length, long: got.long.length }
     ;(all[withReplies ? 'with replies' : 'notes only'] ??= []).push(r)
     await ctx.close()
   }
 } finally { await browser.close(); srv.kill() }
 const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)]
-console.log(`processor slowed ${SLOW}x, median of ${ROUNDS} rounds (a frame every 16.7 ms is perfect; late = over 25 ms; long = work that blocks the page over 50 ms)`)
-for (const [name, rs] of Object.entries(all)) { const m = (k) => median(rs.map((r) => r[k])); console.log(`${name}: first note ${m('shown')} ms | ${m('notes')} notes, ${m('nodes')} elements | ${m('frames')} frames, p95 ${m('p95').toFixed(1)} ms, worst ${m('worst').toFixed(1)} ms, late ${m('late').toFixed(1)} % | long tasks ${m('long')}`) }
+console.log(`processor slowed ${SLOW}x, median of ${ROUNDS} rounds \n  scrolling = what the reader sees: dropped, or waiting for the page's own code (both should be 0)\n  code = how busy that code is: late frames (over 25 ms), long tasks (over 50 ms); a stutter only if the scrolling ever has to wait for it`)
+for (const [name, rs] of Object.entries(all)) { const m = (k) => median(rs.map((r) => r[k])); console.log(`${name}: first note ${m('shown')} ms | ${m('notes')} notes, ${m('nodes')} elements | scrolling: ${m('scrollFrames')} frames, ${m('dropped')} dropped, ${m('onPage')} waiting for the code | code: worst ${m('worst').toFixed(0)} ms, late ${m('late').toFixed(1)} %, long tasks ${m('long')}`) }
