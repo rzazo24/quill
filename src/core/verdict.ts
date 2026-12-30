@@ -155,7 +155,7 @@ export function judge(e: Event, ctx: Context, signals: Signals, settings: Settin
   return shown('default')
 }
 
-export interface Judged { event: Event; verdict: Verdict; /** Followed accounts that reposted this note (Following only). */ repostedBy?: string[]; /** When the latest of those reposts was made: the feed places the note by it, so it is shown next to the names. */ repostedAt?: number; /** Network view: the accounts you follow that follow this note's author. */ followedBy?: string[]; /** Popular view: the accounts you follow that reacted to or reposted this note. */ pickedBy?: string[]; /** Highlights view: the accounts you follow that replied to or quoted this note. */ talkedBy?: string[] }
+export interface Judged { event: Event; verdict: Verdict; /** Followed accounts that reposted this note (Following only). */ repostedBy?: string[]; /** When the latest of those reposts was made: the feed places the note by it, so it is shown next to the names. */ repostedAt?: number; /** Following, with replies on: the note this one answers, and who wrote it when that is known. */ replyTo?: { id: string; author?: string }; /** Network view: the accounts you follow that follow this note's author. */ followedBy?: string[]; /** Popular view: the accounts you follow that reacted to or reposted this note. */ pickedBy?: string[]; /** Highlights view: the accounts you follow that replied to or quoted this note. */ talkedBy?: string[] }
 
 /** Judges a whole batch (the signals are computed once). */
 export function judgeAll(events: Event[], ctx: Context, settings: Settings = DEFAULT_SETTINGS): Judged[] {

@@ -58,7 +58,7 @@ import { PAGE, POLL_KIND, translationBox, renderRescue, renderArticle, npubEl, r
 import { reactionBar, renderSignArea, type Composer, type Flash, type Review } from './sign-ui.js'
 import { installHint, type Env } from './install.js'
 import { sprayersFrom } from '../core/spray.js'
-import { MAX_TAGS, parseTags, parseFeedMode, parseLang, parseReposts, parseSettings, parseWords, safeGet, safeSet, type FeedMode, type KV } from './store.js'
+import { MAX_TAGS, parseTags, parseFeedMode, parseLang, parseReplies, parseReposts, parseSettings, parseWords, safeGet, safeSet, type FeedMode, type KV } from './store.js'
 import { keeping, type KeepStore } from '../net/keep.js'
 import { addRelay, parseRelays, removeRelay } from '../net/relays.js'
 import { listState, loadPublishedRelays, relayListTemplate } from '../data/relaylist.js'
@@ -124,6 +124,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   const look = createAppearance({ kv, root, nowMs: deps.nowMs, prefersLight: deps.prefersLight, reload: deps.reload, draw, load: () => void load() })
   const { festive, halloween, christmas, applyTheme, applyFont, changeAvatars, changeAutoImages, changeRealAvatars, changeScheme, changeTheme, changeXmas, changeFont } = look
   let showReposts = parseReposts(safeGet(kv, 'reposts'))
+  let showReplies = parseReplies(safeGet(kv, 'replies')) // off unless turned on ('1')
   // photos in notes (Blossom): off unless turned on; uploads go to the writer's own servers (their kind 10063 list) or one chosen here
   let zapHistoryOpen = false, zapHistoryState: 'loading' | 'failed' | ZapEntry[] | null = null // read when the box is opened, again on each opening
   async function loadZapHistory(): Promise<void> {
@@ -259,7 +260,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   const KEPT_PAGES = new Set(['following', 'me', 'user', 'people', 'saved', 'pick']) // not Mentions: what is new there is worked out on every visit
   const pageCache = new Map<string, { body: HTMLElement; scroll: number; at: number; stamp: string }>()
   // what changes how a list is drawn: a kept page is only shown again if none of it changed (a signer connected, the language, the avatars…)
-  const pageStamp = () => JSON.stringify([signer?.state ?? '', signer?.pubkey ?? '', lang, look.avatarStyle, look.realAvatars, look.autoImages, showReposts, readOutbox, settings, !!nwcOf()])
+  const pageStamp = () => JSON.stringify([signer?.state ?? '', signer?.pubkey ?? '', lang, look.avatarStyle, look.realAvatars, look.autoImages, showReposts, showReplies, readOutbox, settings, !!nwcOf()])
   let restoreScroll: number | null = null
   let goToNote: string | null = null // a thread opened at one of its replies (from Mentions, say): once it is drawn, it is brought into view
   // the reader's finger or a page still gliding: drawing then would swap the scrolling <main> under them and stop the scroll (on iOS, every time)
@@ -356,7 +357,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   }
 
   async function nameThem(items: Judged[], extra: string[] = []): Promise<void> {
-    const keys = [...extra, ...items.flatMap((j) => [j.event.pubkey, ...(j.repostedBy ?? []), ...(j.followedBy ?? []).slice(0, 1), ...(j.pickedBy ?? []).slice(0, 1), ...mentionedKeys(j.event.content)]), ...(signer?.pubkey ? [signer.pubkey] : [])].filter(needsProfile)
+    const keys = [...extra, ...items.flatMap((j) => [j.event.pubkey, ...(j.repostedBy ?? []), ...(j.replyTo?.author ? [j.replyTo.author] : []), ...(j.followedBy ?? []).slice(0, 1), ...(j.pickedBy ?? []).slice(0, 1), ...mentionedKeys(j.event.content)]), ...(signer?.pubkey ? [signer.pubkey] : [])].filter(needsProfile)
     if (!keys.length) return
     for (const k of keys) profileAsked.add(k)
     for (const [k, n] of await loadNames(fetcher, keys, pictures)) names.set(k, n)
@@ -465,7 +466,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
           if (mentions.seenAt === null) loadSeen()
           const opts = activityOptions(); act = await loadActivity(fetcher, ctx(), settings, opts); afterActivity(act, !!opts.verifyKnown)
         }
-        const items = act ? act.notes : route.name === 'me' ? (await Promise.all([loadMine(fetcher, ctx(), settings), loadMyProfile()]))[0] : (feedMode === 'network' ? await loadNetwork(fetcher, session!, ctx(), settings) : feedMode === 'tags' ? await loadTagFeed(fetcher, followedTags, ctx(), settings) : feedMode === 'popular' ? await loadPopular(fetcher, ctx(), nowSec(), settings) : feedMode === 'highlights' ? await loadHighlights(fetcher, ctx(), nowSec(), settings, deps.verify) : await loadFollowing(fetcher, ctx(), settings, { reposts: showReposts, ...(readOutbox ? { outbox: relays, onLate: (e) => topUp(route, alive, e), arrived: () => lateFor(route) } : {}) }))
+        const items = act ? act.notes : route.name === 'me' ? (await Promise.all([loadMine(fetcher, ctx(), settings), loadMyProfile()]))[0] : (feedMode === 'network' ? await loadNetwork(fetcher, session!, ctx(), settings) : feedMode === 'tags' ? await loadTagFeed(fetcher, followedTags, ctx(), settings) : feedMode === 'popular' ? await loadPopular(fetcher, ctx(), nowSec(), settings) : feedMode === 'highlights' ? await loadHighlights(fetcher, ctx(), nowSec(), settings, deps.verify) : await loadFollowing(fetcher, ctx(), settings, { reposts: showReposts, replies: showReplies, ...(readOutbox ? { outbox: relays, onLate: (e) => topUp(route, alive, e), arrived: () => lateFor(route) } : {}) }))
         if (!alive()) return null
         // the first visit to Mentions ever takes the followers of today as its starting point (nothing is "new" yet); later, the ones not seen before are
         const baseline = act ? (loadKnown() ?? new Set(act.followers)) : null
@@ -541,7 +542,7 @@ export function startApp(root: HTMLElement, deps: Deps): void {
   const feedCacheKey = () => `feedcache:${me}`
   function saveFeedCache(items: Judged[]): void {
     const kept = items.slice(0, FEED_CACHE_ITEMS)
-    const keys = new Set(kept.flatMap((j) => [j.event.pubkey, ...(j.repostedBy ?? [])]))
+    const keys = new Set(kept.flatMap((j) => [j.event.pubkey, ...(j.repostedBy ?? []), ...(j.replyTo?.author ? [j.replyTo.author] : [])]))
     safeSet(kv, feedCacheKey(), JSON.stringify({ items: kept, names: [...keys].filter((k) => names.has(k)).map((k) => [k, names.get(k)]) }))
   }
   function cachedFeed(): HTMLElement | null {
@@ -635,8 +636,9 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
       const onScreen = new Set(notes.map((a) => a.dataset.id!))
       const times = notes.map((a) => Date.parse(a.querySelector('time')?.getAttribute('datetime') ?? '') / 1000).filter((x) => Number.isFinite(x))
       const newest = times.length ? Math.max(...times) : 0
+      const wanted = (e: NostrEvent) => (route.name === 'following' ? inFollowing(e) : !isReply(e))
       const theirs = (e: NostrEvent) => (route.name === 'user' ? e.pubkey === route.pubkey : !!session?.follows.has(e.pubkey))
-      const ids = new Set([...(lateWaiting?.key === key ? lateWaiting.ids : []), ...fresh.filter((e) => e.kind === 1 && !isReply(e) && theirs(e) && !onScreen.has(e.id) && e.created_at > newest).map((e) => e.id)])
+      const ids = new Set([...(lateWaiting?.key === key ? lateWaiting.ids : []), ...fresh.filter((e) => e.kind === 1 && wanted(e) && theirs(e) && !onScreen.has(e.id) && e.created_at > newest).map((e) => e.id)])
       // the older ones are taken in now (any later drawing of the page shows them in their place); the newer ones stay out until the button
       const older = fresh.filter((e) => !ids.has(e.id))
       lateNotes.set(key, [...(lateNotes.get(key) ?? []), ...older].slice(-500)); latePending.set(key, fresh.filter((e) => ids.has(e.id)))
@@ -659,6 +661,9 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     return h('div', { class: 'late-wrap' }, h('button', { type: 'button', class: 'late-notes', onClick: w.show }, '↑ ', t(lang, w.n === 1 ? 'lateNotesOne' : 'lateNotes', { n: w.n })))
   }
 
+  /** What Following shows: root notes and, when asked for in Settings, the replies of the people followed (not the reader's own). */
+  const inFollowing = (e: NostrEvent) => !isReply(e) || (showReplies && e.pubkey !== me)
+
   /** Following, newest first, is a page people come back to: every minute (and on coming back to the app) a look for notes newer than its top.
    *  They come in like late ones: drawn at once at the top of the page, or a button there while the reader is further down. */
   async function checkNewNotes(): Promise<void> {
@@ -670,7 +675,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     const filter = { kinds: [1], since: Math.max(...times) + 1, until: nowSec() + 60, limit: 100 } // (until: each look is a new question, never a remembered answer)
     try {
       const [own, elsewhere] = await Promise.all([queryAuthors(fetcher, filter, [...new Set([me, ...session.follows])]), readOutbox ? fromOutbox(fetcher, filter, [...session.follows], relays).catch(() => []) : []])
-      const found = [...own, ...elsewhere].filter((e) => !isReply(e))
+      const found = [...own, ...elsewhere].filter(inFollowing)
       if (found.length) topUp({ name: 'following' }, () => true, found)
     } catch { /* a failed look says nothing */ }
   }
@@ -780,6 +785,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
   }
   function changeClientTag(on: boolean): void { clientTag = on; safeSet(kv, 'clientTag', on ? null : '0'); draw() }
   function changeReposts(on: boolean): void { showReposts = on; safeSet(kv, 'reposts', on ? null : '0'); void load() }
+  function changeReplies(on: boolean): void { showReplies = on; safeSet(kv, 'replies', on ? '1' : null); if (!on) safeSet(kv, feedCacheKey(), null); void load() } // the kept feed has them in: not shown again
   function changeOutbox(on: boolean): void { readOutbox = on; safeSet(kv, 'outbox', on ? null : '0'); void load() }
   function changeInbox(on: boolean): void { sendInbox = on; safeSet(kv, 'inbox', on ? null : '0'); draw() }
   /** A new relay list: stored, handed to the network code, and everything is read again from it. */
@@ -1247,7 +1253,7 @@ if (!content || !live() || (!force && scrolled() > 200)) return false
     const content: (HTMLElement | null)[] = route.name === 'help' ? [signArea, helpPage]
       : !me ? [...(route.name === 'note' && guestBody ? [guestBody] : []), loginForm, signArea, route.name === 'note' ? null : guestPick]
       : route.name === 'settings' && route.focus === 'relays' ? [renderRelayCheck({ lang, relays, ...relayCheck.props(), nowMs: deps.nowMs?.() ?? Date.now(), back: backLink() })]
-      : route.name === 'settings' ? [signArea, renderPrefs({ zapHistory: { open: zapHistoryOpen, state: zapHistoryState, onToggle: (o: boolean) => { zapHistoryOpen = o; if (o) void loadZapHistory(); else draw() } }, ...(signer ? { photos: { on: photosOn, listed: myBlossom ?? [], chosen: photoServer, suggested: SUGGESTED_SERVERS, onToggle: setPhotos, onChoose: choosePhotoServer, draft: blossomDraft, ...(signer.state === 'connected' ? { onPublishList: () => void publishPhotoList(), onDraft: (l: string[]) => { blossomDraft = JSON.stringify(l) === JSON.stringify(myBlossom) ? null : l; draw() }, onPublishDraft: () => void publishPhotoDraft() } : {}) } } : {}), font: look.font, avatars: look.avatarStyle, sampleKey: me!, onAvatars: changeAvatars, realAvatars: look.realAvatars, onRealAvatars: changeRealAvatars, scheme: look.scheme, onScheme: changeScheme, halloween: halloween(), onHalloween: changeTheme, christmas: christmas(), onChristmas: changeXmas, autoImages: look.autoImages, onAutoImages: changeAutoImages, interests, onInterests: changeInterests, reposts: showReposts, onReposts: changeReposts, clientTag, onClientTag: changeClientTag, outbox: readOutbox, ...(signer ? { inbox: sendInbox, onInbox: changeInbox } : {}), onOutbox: changeOutbox, nwc: { relay: nwcOf()?.relays[0] ?? null, state: wallet.nwcState, error: wallet.nwcError, canSign: signer?.state === 'connected' }, onNwcSave: saveNwc, onNwcRemove: removeNwc, onNwcTest: () => void testNwc(), ai: { to: ai.to, saved: ai.cfg ? { host: hostOf(ai.cfg.base), model: ai.cfg.model } : null, state: ai.state, error: ai.error, presets: PRESETS }, onAiTo: changeAiTo, onAiSave: saveAi, onAiTest: () => void testAi(), onAiRemove: removeAi, relays, isDefault: sameList(relays, defaultRelays), error: relayError, probe: probes, onFont: changeFont, onAdd: onAddRelay, onRemove: (u) => changeRelays(removeRelay(relays, u)), onTest: onTestRelay, onReset: () => changeRelays(defaultRelays),
+      : route.name === 'settings' ? [signArea, renderPrefs({ zapHistory: { open: zapHistoryOpen, state: zapHistoryState, onToggle: (o: boolean) => { zapHistoryOpen = o; if (o) void loadZapHistory(); else draw() } }, ...(signer ? { photos: { on: photosOn, listed: myBlossom ?? [], chosen: photoServer, suggested: SUGGESTED_SERVERS, onToggle: setPhotos, onChoose: choosePhotoServer, draft: blossomDraft, ...(signer.state === 'connected' ? { onPublishList: () => void publishPhotoList(), onDraft: (l: string[]) => { blossomDraft = JSON.stringify(l) === JSON.stringify(myBlossom) ? null : l; draw() }, onPublishDraft: () => void publishPhotoDraft() } : {}) } } : {}), font: look.font, avatars: look.avatarStyle, sampleKey: me!, onAvatars: changeAvatars, realAvatars: look.realAvatars, onRealAvatars: changeRealAvatars, scheme: look.scheme, onScheme: changeScheme, halloween: halloween(), onHalloween: changeTheme, christmas: christmas(), onChristmas: changeXmas, autoImages: look.autoImages, onAutoImages: changeAutoImages, interests, onInterests: changeInterests, reposts: showReposts, onReposts: changeReposts, replies: showReplies, onReplies: changeReplies, clientTag, onClientTag: changeClientTag, outbox: readOutbox, ...(signer ? { inbox: sendInbox, onInbox: changeInbox } : {}), onOutbox: changeOutbox, nwc: { relay: nwcOf()?.relays[0] ?? null, state: wallet.nwcState, error: wallet.nwcError, canSign: signer?.state === 'connected' }, onNwcSave: saveNwc, onNwcRemove: removeNwc, onNwcTest: () => void testNwc(), ai: { to: ai.to, saved: ai.cfg ? { host: hostOf(ai.cfg.base), model: ai.cfg.model } : null, state: ai.state, error: ai.error, presets: PRESETS }, onAiTo: changeAiTo, onAiSave: saveAi, onAiTest: () => void testAi(), onAiRemove: removeAi, relays, isDefault: sameList(relays, defaultRelays), error: relayError, probe: probes, onFont: changeFont, onAdd: onAddRelay, onRemove: (u) => changeRelays(removeRelay(relays, u)), onTest: onTestRelay, onReset: () => changeRelays(defaultRelays),
         list: { state: listState(published, relays), publishedCount: published?.length ?? 0, canSign: signer?.state === 'connected', confirming: confirmingList },
         onAskPublish: () => { confirmingList = true; draw() }, onCancelPublish: () => { confirmingList = false; draw() }, onPublish: () => void publishList(), onUsePublished: () => { if (published) changeRelays(published) } }, view()), renderRescue(rescueCtl.props(), view()), renderSettings({ settings, words, graph: session ? { ...session.graphInfo, loaded: session.graphInfo.graph.loaded } : null, onSettings: changeSettings, onWords: changeWords }, view())]
       : isWide ? [wideView(route, signArea, signOut)]

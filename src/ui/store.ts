@@ -46,6 +46,8 @@ export const parseAvatars = (raw: string | null): AvatarStyle => ((AVATAR_STYLES
 
 /** Reposts are shown unless the reader switched them off. */
 export const parseReposts = (raw: string | null): boolean => raw !== '0'
+/** Replies of the people you follow, in Following: off unless turned on. */
+export const parseReplies = (raw: string | null): boolean => raw === '1'
 
 export const parseLang = (raw: string | null): Lang | null => (raw === 'en' || raw === 'es' ? raw : null)
 

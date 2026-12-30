@@ -6,6 +6,7 @@ import { analyse, judge, judgeAll, type Context, type Judged, type Settings, DEF
 import { newestPerAuthor, nameOf, pictureOf } from './lists.js'
 import { newestOf, queryAuthors, type Fetcher } from '../net/fetcher.js'
 import { fetchOriginals, loadRepostRefs, mergeFeed } from './reposts.js'
+import { replyTargets } from './replyto.js'
 import { fromOutbox, repliesFromInbox, withinPatience } from './outbox.js'
 
 export const FEED_LIMIT = 100
@@ -13,9 +14,10 @@ const byNewest = (a: Event, b: Event) => b.created_at - a.created_at || (a.id < 
 
 /** Root notes (not replies) of the people you follow and of you, newest first; with `reposts`, also what they reposted (each note once, marked with who reposted it).
  *  A reposted note is judged by the filter like any other, by ITS author: a repost does not vouch for it. */
+/** `replies`: also what the people followed (not the reader) answer to others, each with whom it answers. They come on top of the root notes, never in their place. */
 /** `outbox`: the reader's relays; when given, people who write only elsewhere are also read where they write (see outbox.ts). What arrives from
  *  there after the reader's relays (plus a moment) goes to `onLate`; the page keeps it and hands it back as `arrived` when it draws again. */
-export async function loadFollowing(f: Fetcher, ctx: Context, settings: Settings = DEFAULT_SETTINGS, opts: { reposts?: boolean; outbox?: string[]; onLate?: (events: Event[]) => void; arrived?: () => Event[] } = {}): Promise<Judged[]> {
+export async function loadFollowing(f: Fetcher, ctx: Context, settings: Settings = DEFAULT_SETTINGS, opts: { reposts?: boolean; replies?: boolean; outbox?: string[]; onLate?: (events: Event[]) => void; arrived?: () => Event[] } = {}): Promise<Judged[]> {
   const authors = [...new Set([ctx.me, ...ctx.follows])]
   const reposted = opts.reposts ? loadRepostRefs(f, authors, FEED_LIMIT).catch(() => []) : null // asked at the same time as the notes: they do not depend on each other
   const ownQ = queryAuthors(f, { kinds: [1], limit: FEED_LIMIT }, authors)
@@ -23,11 +25,18 @@ export async function loadFollowing(f: Fetcher, ctx: Context, settings: Settings
   const seen = new Set<string>()
   const events = [...own, ...elsewhere, ...(opts.arrived?.() ?? [])].filter((e) => !seen.has(e.id) && seen.add(e.id) && e.kind === 1 && authors.includes(e.pubkey))
   const roots = events.filter((e) => !isReply(e)).sort(byNewest).slice(0, FEED_LIMIT)
-  if (!reposted) return judgeAll(roots, ctx, settings)
-  const refs = (await reposted).filter((r) => !ctx.muted.has(r.reposter))
-  const items = mergeFeed(roots, refs, await fetchOriginals(f, refs).catch(() => new Map()), FEED_LIMIT)
+  const replies = opts.replies ? events.filter((e) => isReply(e) && e.pubkey !== ctx.me).sort(byNewest).slice(0, FEED_LIMIT) : []
+  if (!reposted && !replies.length) return judgeAll(roots, ctx, settings)
+  const refs = reposted ? (await reposted).filter((r) => !ctx.muted.has(r.reposter)) : []
+  const items = mergeFeed(roots, refs, refs.length ? await fetchOriginals(f, refs).catch(() => new Map()) : new Map(), FEED_LIMIT)
+  if (replies.length) {
+    const there = new Set(items.map((i) => i.event.id)) // one of them reposted by someone is in already
+    items.push(...replies.filter((e) => !there.has(e.id)).map((event) => ({ event, repostedBy: [], at: event.created_at })))
+    items.sort((a, b) => b.at - a.at || (a.event.id < b.event.id ? -1 : 1))
+  }
+  const answers = opts.replies ? await replyTargets(f, items.map((i) => i.event).filter(isReply), events) : null
   const by = new Map(items.map((i) => [i.event.id, i]))
-  return judgeAll(items.map((i) => i.event), ctx, settings).map((j) => { const i = by.get(j.event.id); return { ...j, ...(i?.repostedBy.length ? { repostedBy: i.repostedBy, repostedAt: i.at } : {}) } })
+  return judgeAll(items.map((i) => i.event), ctx, settings).map((j) => { const i = by.get(j.event.id); return { ...j, ...(i?.repostedBy.length ? { repostedBy: i.repostedBy, repostedAt: i.at } : {}), ...(answers?.has(j.event.id) ? { replyTo: answers.get(j.event.id)! } : {}) } })
 }
 
 /** Notes that tag you (replies and mentions) from anyone: this is where the filter has work to do. */

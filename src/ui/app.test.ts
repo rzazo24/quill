@@ -442,13 +442,29 @@ describe('reposts of the people you follow', () => {
   })
 })
 
+describe('replies of the people you follow', () => {
+  const asked = ev(far, 'what a stranger asked', { created_at: 2000 })
+  const answer = ev(friend, 'my friend answers this', { created_at: 1_900_000_000, tags: [['e', asked.id, '', 'root'], ['p', far]] })
+  const mineToo = ev(me, 'an answer of my own', { created_at: 1_900_000_010, tags: [['e', asked.id, '', 'root'], ['p', far]] })
+  const feed = [...world, asked, answer, mineToo]
+  it('are off at first; Settings turns them on, each says whom it answers and links to that note, mine stay out, and off again forgets them', async () => {
+    const a = boot({ events: feed, stored: { me } }); await tick(150); expect(a.text()).not.toContain('my friend answers this')
+    const flip = async (on: boolean) => { await a.go('#/settings'); await tick(100); const box = [...a.root.querySelectorAll('.prefs label.check input')].find((i) => i.parentElement!.textContent!.includes('replies of')) as HTMLInputElement; expect(box.checked).toBe(!on); box.checked = on; box.dispatchEvent(new Event('change')); await tick(100); await a.go('#/'); await tick(200) }
+    await flip(true); expect(a.mem.get('replies')).toBe('1')
+    const note = [...a.root.querySelectorAll('article.note')].find((n) => n.textContent!.includes('my friend answers this'))!
+    const link = note.querySelector('a.reply-to')!; expect(link.textContent).toMatch(/^In reply to /); expect(link.getAttribute('href')).toBe(`#/note/${asked.id}`)
+    expect(a.text()).not.toContain('an answer of my own'); expect(a.text()).toContain('a post from my friend')
+    await flip(false); expect(a.text()).not.toContain('my friend answers this'); expect(a.mem.get('replies') ?? null).toBeNull()
+  })
+})
+
 describe('the switches in Settings', () => {
   it('every rule, the reposts and the pictures options is a switch (a checkbox announced as on/off), with the words first and the switch at the end, and one line that says what on and off mean', async () => {
     const a = boot({ stored: { me } }); await tick(80); await a.go('#/settings'); await tick(100)
-    const rows = [...a.root.querySelectorAll('label.check')]; expect(rows).toHaveLength(14) // seven rules + reposts + pictures + the Halloween and Christmas themes + reading people where they write + real profile pictures + saying you publish from Quill
+    const rows = [...a.root.querySelectorAll('label.check')]; expect(rows).toHaveLength(15) // seven rules + reposts + replies + pictures + the Halloween and Christmas themes + reading people where they write + real profile pictures + saying you publish from Quill
     for (const r of rows) { const input = r.querySelector('input')!; expect(input.type).toBe('checkbox'); expect(input.getAttribute('role')).toBe('switch'); expect(r.firstElementChild!.tagName).toBe('SPAN'); expect(r.lastElementChild).toBe(input) }
     expect(a.root.querySelector('.settings .meta')!.textContent).toBe('On = the rule hides what meets its condition. Off = it hides nothing.')
-    const rules = rows.filter((r) => !/Halloween|Christmas|repost|pictures|where they write|profile pictures|from Quill/.test(r.textContent!)); expect(rules).toHaveLength(7)
+    const rules = rows.filter((r) => !/Halloween|Christmas|repost|replies of|pictures|where they write|profile pictures|from Quill/.test(r.textContent!)); expect(rules).toHaveLength(7)
     expect(rules.map((r) => (r.querySelector('input') as HTMLInputElement).checked)).toEqual([true, true, true, true, true, true, true]) // all on by default
   })
 })
